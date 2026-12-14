@@ -29,14 +29,8 @@ function BannerOverlay({
         if (data.isActive) {
           setBannerStatus({ ...data.currentBanner, isActive: true });
         } else {
-          setBannerStatus({ isActive: false });
+          setBannerStatus({ isActive: false, nextBanner: data.nextBanner });
           setActiveBanner("standard");
-
-          if (data.nextBanner) {
-            alert(
-              `Limited banner berakhir.\nBanner berikutnya: ${data.nextBanner.name}`,
-            );
-          }
         }
       } catch (err) {
         console.error("Error fetching banner status:", err);
@@ -156,7 +150,7 @@ function BannerOverlay({
               )}
               {!bannerStatus.isActive && (
                 <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[7px] px-1.5 py-0.5 rounded-full font-black">
-                  ENDED
+                  {bannerStatus.nextBanner ? "UPCOMING" : "ENDED"}
                 </span>
               )}
             </button>
@@ -175,6 +169,15 @@ function BannerOverlay({
                 <p className="text-xs text-gray-600 mb-5 max-w-sm mx-auto">
                   Echoes That Remain!
                 </p>
+                {bannerStatus.nextBanner && (
+                  <p className="mb-4 text-xs font-bold text-amber-700">
+                    Upcoming limited banner: {bannerStatus.nextBanner.name}
+                    {" "}?{" "}
+                    <time dateTime={bannerStatus.nextBanner.startDate}>
+                      {new Date(bannerStatus.nextBanner.startDate).toLocaleString()}
+                    </time>
+                  </p>
+                )}
 
                 <PityBar pity={standardPity} color="bg-[#51b330]" />
 

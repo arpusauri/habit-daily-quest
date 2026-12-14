@@ -5,7 +5,7 @@ import RightArrowIcon from "../assets/icons/right-arrow.svg?react";
 
 const ITEMS_PER_PAGE = 10;
 
-const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, currentUser, currentUserId }) => {
+const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser, currentUserId }) => {
   const [tab, setTab] = useState("level");
   const [leaderboard, setLeaderboard] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -58,7 +58,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, currentUser, curr
       clearTimeout(timer);
       request.abort();
     };
-  }, [apiUrl, authFetch, page, search, tab, currentUser?.level, currentUser?.exp]);
+  }, [apiUrl, authFetch, page, search, tab, refreshTrigger, currentUser?.level, currentUser?.exp]);
 
   const getRankBadge = (index) => {
     const actualRank = (page - 1) * ITEMS_PER_PAGE + index + 1;

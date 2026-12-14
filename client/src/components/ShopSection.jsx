@@ -162,7 +162,7 @@ const ShopSection = ({
       id: "shield",
       name: "Streak Shield",
       icon: "🛡️",
-      description: "Menahan reset 1x miss",
+      description: "Melindungi streak semua quest untuk 1 hari terlewat",
       price: shieldPrice,
       priceLabel: buyingShield ? "..." : shieldPrice,
       borderColor: "border-cyan-400",

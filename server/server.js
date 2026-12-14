@@ -226,13 +226,22 @@ async function getActiveLimitedBanner(db, now) {
 app.get("/api/banner/limited-status", async (req, res) => {
   try {
     const now = new Date();
-    const banner = await getActiveLimitedBanner(pool, now);
+    const [banner, nextResult] = await Promise.all([
+      getActiveLimitedBanner(pool, now),
+      pool.query(
+        `SELECT id, name, start_date AS "startDate" FROM limited_banners
+         WHERE is_active = true AND start_date > $1
+         ORDER BY start_date ASC, id ASC LIMIT 1`,
+        [now],
+      ),
+    ]);
+    const nextBanner = nextResult.rows[0] ?? null;
 
     if (!banner) {
       return res.json({
         isActive: false,
         currentBanner: null,
-        nextBanner: null,
+        nextBanner,
         message: "Tidak ada limited banner yang aktif saat ini",
       });
     }
@@ -241,13 +250,6 @@ app.get("/api/banner/limited-status", async (req, res) => {
     const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
     const hoursRemaining = Math.ceil(
       (timeRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60),
-    );
-
-    const nextResult = await pool.query(
-      `SELECT * FROM limited_banners 
-       WHERE is_active = true AND start_date > $1
-       ORDER BY start_date ASC LIMIT 1`,
-      [now],
     );
 
     res.json({
@@ -263,13 +265,7 @@ app.get("/api/banner/limited-status", async (req, res) => {
         hoursRemaining,
         timeRemaining,
       },
-      nextBanner: nextResult.rows[0]
-        ? {
-            id: nextResult.rows[0].id,
-            name: nextResult.rows[0].name,
-            startDate: nextResult.rows[0].start_date,
-          }
-        : null,
+      nextBanner,
     });
   } catch (err) {
     console.error("Banner status error:", err.message);
@@ -297,8 +293,9 @@ app.post("/api/admin/banner/create", authenticateUser, async (req, res) => {
         .json({ error: "Item rate-up harus berupa kosmetik SSR dari gacha." });
     }
     const startDateObj = new Date(typeof startDate === "string" ? startDate : NaN);
+    const bannerName = typeof name === "string" ? name.trim() : "";
     if (
-      typeof name !== "string" || !name.trim() ||
+      !bannerName || [...bannerName].length > 100 ||
       !Number.isFinite(startDateObj.getTime()) ||
       !Number.isSafeInteger(durationDays) || durationDays < 1
     ) {
@@ -314,7 +311,7 @@ app.post("/api/admin/banner/create", authenticateUser, async (req, res) => {
     const result = await pool.query(
       `INSERT INTO limited_banners (name, rate_up_item_id, start_date, end_date, is_active)
        VALUES ($1, $2, $3, $4, true) RETURNING *`,
-      [name.trim(), rateUpItemId, startDateObj, endDateObj],
+      [bannerName, rateUpItemId, startDateObj, endDateObj],
     );
 
     res.json({
@@ -552,25 +549,94 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
 // SECURE GAME ROUTES
 // ==========================================
 
-// FIX [LOW]: Sanitize user object (remove supabase_uid)
+// The database calendar also determines the date recorded in daily_activity.
+const pendingQuestMisses = `
+  CASE WHEN h.streak > 0 AND h.completed_at IS NOT NULL THEN
+    GREATEST(CURRENT_DATE - GREATEST(
+      h.completed_at::date + 1,
+      CASE WHEN u.last_reset ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+             AND LEFT(u.last_reset, 4) <> '0000' THEN
+        LEAST(CURRENT_DATE, (LEFT(u.last_reset, 7) || '-01')::date
+              + (RIGHT(u.last_reset, 2)::int - 1))
+      END
+    ), 0)
+  ELSE 0 END
+`;
+
+// Call inside a transaction so completions and shield purchases share the player lock.
+async function refreshQuestDay(client, userId) {
+  const result = await client.query(
+    `SELECT users.*, TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS quest_day
+     FROM users WHERE id = $1 FOR UPDATE`,
+    [userId],
+  );
+  if (result.rows.length === 0) return null;
+
+  const { quest_day: questDay, ...user } = result.rows[0];
+  if (user.last_reset === questDay) return user;
+
+  // Each shield covers one missed day for all of the player's quests.
+  // Spend shields oldest-first. If they run out, only streaks with missed days break.
+  const updated = await client.query(
+    `WITH quests AS (
+       SELECT h.id, ${pendingQuestMisses} AS missed_days
+       FROM habits h JOIN users u ON u.id = h.user_id
+       WHERE u.id = $1
+     ),
+     missed AS (SELECT COALESCE(MAX(missed_days), 0) AS days FROM quests),
+     refreshed AS (
+       UPDATE habits h
+       SET is_completed = CASE WHEN h.completed_at::date = CURRENT_DATE
+                               THEN h.is_completed ELSE false END,
+           streak = CASE WHEN quests.missed_days > 0 AND missed.days > $2
+                         THEN 0 ELSE h.streak END
+       FROM quests CROSS JOIN missed
+       WHERE h.id = quests.id
+         AND ((h.is_completed AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE)
+              OR (quests.missed_days > 0 AND missed.days > $2))
+     )
+     UPDATE users u
+     SET last_reset = $3, streak_shield = GREATEST($2 - missed.days, 0)
+     FROM missed WHERE u.id = $1
+     RETURNING u.*`,
+    [userId, Math.max(user.streak_shield ?? 0, 0), questDay],
+  );
+  return updated.rows[0];
+}
+
+async function refreshDashboardPlayer(userId) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const player = await refreshQuestDay(client, userId);
+    if (player) {
+      const login = await client.query(
+        `UPDATE users SET last_login = CURRENT_DATE
+         WHERE id = $1 AND last_login IS DISTINCT FROM CURRENT_DATE
+         RETURNING last_login`,
+        [userId],
+      );
+      if (login.rows.length) player.last_login = login.rows[0].last_login;
+    }
+    const reset = await client.query(
+      "SELECT (CURRENT_DATE + 1)::timestamptz AS next_reset_at",
+    );
+    await client.query("COMMIT");
+    return { player, nextQuestResetAt: reset.rows[0].next_reset_at };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 app.get("/api/dashboard", authenticateUser, async (req, res) => {
   try {
     const userId = req.userId;
-    const userResult = await pool.query("SELECT * FROM users WHERE id = $1", [
-      userId,
-    ]);
-    if (userResult.rows.length === 0) {
+    const { player: user, nextQuestResetAt } = await refreshDashboardPlayer(userId);
+    if (!user) {
       return res.status(404).json({ error: "User not found" });
-    }
-    const user = userResult.rows[0];
-    const todayStr = new Date().toISOString().split("T")[0];
-
-    if (user.last_login?.toISOString().split("T")[0] !== todayStr) {
-      await pool.query(
-        "UPDATE users SET last_login = CURRENT_DATE WHERE id = $1",
-        [userId],
-      );
-      user.last_login = new Date(todayStr);
     }
 
     const habitsResult = await pool.query(
@@ -620,6 +686,7 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
         cosmeticsCount: parseInt(cosmeticsCountResult.rows[0].total) || 0,
       },
       habits: habitsResult.rows,
+      nextQuestResetAt,
     });
   } catch (err) {
     console.error("Dashboard error:", err.message);
@@ -627,17 +694,17 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
   }
 });
 
-function isHabitId(value) {
-  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0;
-  return typeof value === "string" &&
-    /^[1-9][0-9]{0,18}$/.test(value) &&
-    BigInt(value) <= 9223372036854775807n;
+function isGameId(value) {
+  const id = typeof value === "string" && /^[1-9][0-9]{0,9}$/.test(value)
+    ? Number(value)
+    : value;
+  return Number.isInteger(id) && id > 0 && id <= 2147483647;
 }
 
 // FIX [LOW]: DB Transaction for habit completion
 app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
   const habitId = req.params.id;
-  if (!isHabitId(habitId)) {
+  if (!isGameId(habitId)) {
     return res.status(400).json({ error: "ID quest tidak valid." });
   }
 
@@ -646,21 +713,24 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     await client.query("BEGIN");
     const userId = req.userId;
 
-    const userCheck = await client.query(
-      "SELECT gems, level, exp FROM users WHERE id = $1 FOR UPDATE",
-      [userId],
-    );
-    let { gems, level, exp } = userCheck.rows[0];
+    const user = await refreshQuestDay(client, userId);
+    if (!user) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "User not found" });
+    }
+    let { gems, level, exp } = user;
+    level ??= 1;
 
     const habitCheck = await client.query(
-      "SELECT * FROM habits WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      `SELECT completed_at::date = CURRENT_DATE AS completed_today
+       FROM habits WHERE id = $1 AND user_id = $2 FOR UPDATE`,
       [habitId, userId],
     );
     if (habitCheck.rows.length === 0) {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Habit not found" });
     }
-    if (habitCheck.rows[0].is_completed) {
+    if (habitCheck.rows[0].completed_today) {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: "Habit already completed today!" });
     }
@@ -669,7 +739,7 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       `INSERT INTO daily_activity (user_id, activity_date, completed_count)
        VALUES ($1, CURRENT_DATE, 1)
        ON CONFLICT (user_id, activity_date)
-       DO UPDATE SET completed_count = daily_activity.completed_count + 1
+       DO UPDATE SET completed_count = COALESCE(daily_activity.completed_count, 0) + 1
        RETURNING completed_count`,
       [userId],
     );
@@ -686,7 +756,9 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     }
 
     await client.query(
-      `UPDATE habits SET is_completed = true, completed_at = CURRENT_TIMESTAMP 
+      `UPDATE habits
+       SET is_completed = true, completed_at = CURRENT_TIMESTAMP,
+           streak = COALESCE(streak, 0) + 1
        WHERE id = $1 AND user_id = $2`,
       [habitId, userId],
     );
@@ -794,9 +866,19 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
   const searchById = /^[0-9]+$/.test(search);
   const searchValue = searchById ? search.replace(/^0+(?=[0-9])/, "") : search;
   const players = type === "streak"
-    ? `SELECT u.id, u.username, u.level, u.last_login, u.equipped_border,
-              u.equipped_font, COALESCE(MAX(h.streak), 0) AS max_streak
-       FROM users u LEFT JOIN habits h ON h.user_id = u.id GROUP BY u.id`
+    ? `WITH quest_streaks AS (
+         SELECT h.user_id, h.streak, quest.missed_days,
+                MAX(quest.missed_days) OVER (PARTITION BY h.user_id) AS player_missed_days
+         FROM habits h JOIN users u ON u.id = h.user_id
+         CROSS JOIN LATERAL (SELECT ${pendingQuestMisses} AS missed_days) quest
+       )
+       SELECT u.id, u.username, u.level, u.last_login, u.equipped_border,
+              u.equipped_font,
+              COALESCE(MAX(CASE WHEN q.missed_days > 0
+                                AND q.player_missed_days > COALESCE(u.streak_shield, 0)
+                           THEN 0 ELSE q.streak END), 0) AS max_streak
+       FROM users u LEFT JOIN quest_streaks q ON q.user_id = u.id
+       GROUP BY u.id`
     : `SELECT id, username, level, exp, last_login, equipped_border,
               equipped_font, 0 AS max_streak FROM users`;
   const rank = type === "streak"
@@ -838,26 +920,27 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
 
 app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
   const playerId = req.params.id;
-  if (!isHabitId(playerId)) {
+  if (!isGameId(playerId)) {
     return res.status(400).json({ error: "ID pemain tidak valid." });
   }
 
   try {
+    // Each parameter uses the type of the column it is compared with.
     const result = await pool.query(
       `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme,
               u.equipped_border, u.equipped_font,
               activity.total_quests_completed AS "totalQuestsCompleted",
               activity.active_days AS "activeDays",
-              (SELECT COUNT(*) FROM inventory WHERE user_id = u.id) AS "cosmeticsCount",
-              (SELECT COUNT(*) FROM gacha_history WHERE user_id = u.id) AS "totalPulls"
+              (SELECT COUNT(*) FROM inventory WHERE user_id = $2) AS "cosmeticsCount",
+              (SELECT COUNT(*) FROM gacha_history WHERE user_id = $3) AS "totalPulls"
        FROM users u
-       CROSS JOIN LATERAL (
+       CROSS JOIN (
          SELECT COALESCE(SUM(completed_count), 0) AS total_quests_completed,
                 COUNT(*) FILTER (WHERE completed_count > 0) AS active_days
-         FROM daily_activity WHERE user_id = u.id
+         FROM daily_activity WHERE user_id = $4
        ) activity
        WHERE u.id = $1`,
-      [playerId],
+      [playerId, playerId, playerId, playerId],
     );
     const player = result.rows[0];
     if (!player) {
@@ -1029,7 +1112,7 @@ app.post("/api/gacha/unequip", authenticateUser, async (req, res) => {
 
 app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
   const habitId = req.params.id;
-  if (!isHabitId(habitId)) {
+  if (!isGameId(habitId)) {
     return res.status(400).json({ error: "ID quest tidak valid." });
   }
 
@@ -1132,7 +1215,7 @@ async function performGachaPull(client, userId, featuredItem = null) {
     const SHARD_RATES = { R: 5, SR: 15, SSR: 50 };
     shardsEarned = SHARD_RATES[pulledItem.rarity];
 
-    await client.query("UPDATE users SET shards = shards + $1 WHERE id = $2", [
+    await client.query("UPDATE users SET shards = COALESCE(shards, 0) + $1 WHERE id = $2", [
       shardsEarned,
       userId,
     ]);
@@ -1401,7 +1484,7 @@ app.post(
 
 app.post("/api/habits/reorder", authenticateUser, async (req, res) => {
   const { habitIds } = req.body ?? {};
-  if (!Array.isArray(habitIds) || !habitIds.every(isHabitId)) {
+  if (!Array.isArray(habitIds) || !habitIds.every(isGameId)) {
     return res.status(400).json({ error: "habitIds harus berupa array ID quest yang valid." });
   }
 
@@ -1447,17 +1530,18 @@ app.post("/api/shop/buy-shield", authenticateUser, async (req, res) => {
     await client.query("BEGIN");
     const userId = req.userId;
 
-    const userCheck = await client.query(
-      "SELECT shards FROM users WHERE id = $1 FOR UPDATE",
-      [userId],
-    );
-    if (userCheck.rows[0].shards < SHIELD_PRICE) {
+    const user = await refreshQuestDay(client, userId);
+    if (!user) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "User not found" });
+    }
+    if (user.shards < SHIELD_PRICE) {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: "Shards tidak cukup!" });
     }
 
     await client.query(
-      "UPDATE users SET shards = shards - $1, streak_shield = streak_shield + 1 WHERE id = $2",
+      "UPDATE users SET shards = shards - $1, streak_shield = COALESCE(streak_shield, 0) + 1 WHERE id = $2",
       [SHIELD_PRICE, userId],
     );
 

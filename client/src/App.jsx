@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useEffectEvent, useRef, useCallback } from "react";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -197,24 +197,6 @@ function App() {
     return () => playerRequestRef.current?.abort();
   }, [session?.user?.id]);
 
-  useEffect(() => {
-    if (!session) return;
-
-    setDataLoading(true);
-    fetch(`${API_URL}/api/dashboard`, {
-      headers: {
-        Authorization: `Bearer ${session.access_token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        setUserData(data.user);
-        setHabits(data.habits);
-      })
-      .catch((err) => console.error("Error:", err))
-      .finally(() => setDataLoading(false));
-  }, [session?.user?.id]);
-
   const accessToken = session?.access_token;
   const authFetch = useCallback((url, options = {}) => {
     return fetch(url, {
@@ -225,6 +207,50 @@ function App() {
       },
     });
   }, [accessToken]);
+
+  const readDashboard = useEffectEvent(async (signal) => {
+    const response = await authFetch(`${API_URL}/api/dashboard`, { signal });
+    if (!response.ok) throw new Error("Could not load dashboard.");
+    return response.json();
+  });
+
+  const accountId = session?.user?.id;
+  useEffect(() => {
+    if (!accountId) return;
+
+    const request = new AbortController();
+    let timer;
+    let initialized = false;
+
+    const refresh = async () => {
+      try {
+        const { user, habits, nextQuestResetAt } = await readDashboard(request.signal);
+        if (request.signal.aborted) return;
+        setUserData(user);
+        setHabits(habits);
+        if (initialized) setActivityTrigger((previous) => previous + 1);
+        initialized = true;
+
+        const deadline = Date.parse(nextQuestResetAt);
+        if (Number.isFinite(deadline)) {
+          timer = setTimeout(refresh, Math.max(deadline - Date.now(), 1000));
+        }
+      } catch (error) {
+        if (request.signal.aborted) return;
+        console.error("Dashboard refresh error:", error);
+        timer = setTimeout(refresh, 60000);
+      } finally {
+        if (!request.signal.aborted) setDataLoading(false);
+      }
+    };
+
+    setDataLoading(true);
+    refresh();
+    return () => {
+      request.abort();
+      clearTimeout(timer);
+    };
+  }, [accountId]);
 
   const completeHabit = (habitId) => {
     if (typeof habitId === "string" && habitId.startsWith("temp_")) {
@@ -237,7 +263,7 @@ function App() {
     setHabits((prev) =>
       prev.map((h) =>
         h.id === habitId
-          ? { ...h, is_completed: true, streak: h.streak + 1 }
+          ? { ...h, is_completed: true }
           : h,
       ),
     );
@@ -1091,6 +1117,7 @@ function App() {
                 apiUrl={API_URL}
                 authFetch={authFetch}
                 onViewPlayer={handleViewPlayer}
+                refreshTrigger={activityTrigger}
                 currentUser={userData}
                 currentUserId={userData.id}
               />
