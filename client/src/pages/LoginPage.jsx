@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { supabase } from "../supabaseClient";
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export default function LoginPage({
   onLogin,
   apiUrl,
@@ -22,32 +20,26 @@ export default function LoginPage({
     setError("");
 
     try {
-      const trimmedIdentifier = identifier.trim();
-      let emailToUse = trimmedIdentifier;
-
-      // Kalau input BUKAN format email, anggap itu username -> lookup email-nya dulu
-      if (!EMAIL_REGEX.test(trimmedIdentifier)) {
-        const res = await fetch(
-          `${apiUrl}/api/auth/lookup-email?username=${encodeURIComponent(trimmedIdentifier)}`,
-        );
-        const lookupData = await res.json();
-
-        if (!res.ok) {
-          // Samain pesan errornya sama kayak wrong password,
-          // biar gak jadi celah buat nebak-nebak username yang valid
-          throw new Error("Email/Username or password is incorrect.");
-        }
-
-        emailToUse = lookupData.email;
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailToUse,
-        password,
+      const response = await fetch(`${apiUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
 
-      if (error) {
+      if (response.status === 429) {
+        throw new Error("Too many sign-in attempts. Try again later.");
+      }
+      if (response.status >= 500) {
+        throw new Error("Sign-in is temporarily unavailable. Try again later.");
+      }
+      if (!response.ok) {
         throw new Error("Email/Username or password is incorrect.");
+      }
+
+      const { session } = await response.json();
+      const { data, error } = await supabase.auth.setSession(session);
+      if (error) {
+        throw new Error("Could not start your session. Try signing in again.");
       }
 
       onLogin(data.session);

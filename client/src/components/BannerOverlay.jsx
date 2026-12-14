@@ -55,6 +55,7 @@ function BannerOverlay({
   const standardPity = userData?.standard_pity || 0;
   const limitedPity = userData?.limited_pity || 0;
   const limitedGuaranteed = userData?.limited_guaranteed || false;
+  const featuredItemName = bannerStatus.rateUpItemName || bannerStatus.rateUpItem;
 
   const handlePull = () => {
     if (activeBanner === "limited" && !bannerStatus.isActive) {
@@ -65,7 +66,7 @@ function BannerOverlay({
 
     rollGacha({
       endpoint: "/api/gacha/pull",
-      bannerType: activeBanner,
+      featuredItemName: activeBanner === "limited" ? featuredItemName : undefined,
       body: { bannerType: activeBanner },
     });
   };
@@ -201,7 +202,7 @@ function BannerOverlay({
                 )}
 
                 <span className="inline-block px-3 py-1 bg-amber-400/10 border border-amber-400/40 text-amber-600 text-[10px] font-black rounded-full mb-3">
-                  RATE UP CYBERPUNK MATRIX
+                  {featuredItemName ? "RATE UP " + featuredItemName : "RATE UP"}
                 </span>
                 <h3 className="text-2xl sm:text-3xl font-black text-amber-600 mb-2">
                   LIMITED BANNER

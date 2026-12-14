@@ -6,6 +6,7 @@ const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
+app.disable("x-powered-by");
 const PORT = process.env.PORT || 5000;
 
 // ==========================================
@@ -54,18 +55,6 @@ const registerLimiter = rateLimit({
   },
 });
 
-const lookupEmailLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res) => {
-    res.status(429).json({
-      error: "Terlalu banyak percobaan, coba lagi nanti.",
-    });
-  },
-});
-
 const checkUsernameLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 30,
@@ -93,13 +82,10 @@ const allowedOrigins = [
 const corsOptions = {
   origin: function (origin, callback) {
     if (!origin) return callback(null, true);
-    if (
-      allowedOrigins.indexOf(origin) !== -1 ||
-      origin.endsWith(".arpusauri.my.id")
-    ) {
+    if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error("CORS Policy: Origin ini tidak diizinkan."));
+      callback(null, false);
     }
   },
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
@@ -109,19 +95,51 @@ const corsOptions = {
     "X-Requested-With",
     "Accept",
   ],
-  credentials: true,
   optionsSuccessStatus: 200,
 };
 
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use((_req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  next();
+});
+app.use("/api/auth", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+app.use(express.json({ limit: "16kb", inflate: false }));
+app.use((err, _req, res, next) => {
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body is too large." });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Invalid JSON request." });
+  }
+  if (err.type === "encoding.unsupported" || err.type === "charset.unsupported") {
+    return res.status(415).json({ error: "Unsupported request encoding." });
+  }
+  next(err);
+});
 
 // ==========================================
 // DATABASE & SUPABASE AUTH CONFIGURATION
 // ==========================================
+const databaseCa = process.env.DATABASE_CA_CERT;
+let databaseUrl = process.env.DATABASE_URL;
+if (databaseCa) {
+  const url = new URL(databaseUrl);
+  // pg gives URL SSL parameters precedence over the ssl object.
+  for (const option of ["sslmode", "sslrootcert", "sslcert", "sslkey"]) {
+    url.searchParams.delete(option);
+  }
+  databaseUrl = url.toString();
+}
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false },
+  connectionString: databaseUrl,
+  ssl: databaseCa
+    ? { ca: databaseCa.replace(/\\n/g, "\n"), rejectUnauthorized: true }
+    : { rejectUnauthorized: false },
 });
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -134,8 +152,12 @@ if (!supabaseUrl || !supabaseAnonKey) {
   process.exit(1);
 }
 
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
-const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+const authOptions = {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+};
+const createAuthClient = () => createClient(supabaseUrl, supabaseAnonKey, authOptions);
+const supabase = createAuthClient();
+const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, authOptions);
 
 pool.connect((err, client, release) => {
   if (err) return console.error("❌ Error acquiring client", err.stack);
@@ -147,6 +169,7 @@ pool.connect((err, client, release) => {
 // AUTHENTICATION MIDDLEWARE
 // ==========================================
 const authenticateUser = async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -190,17 +213,22 @@ const authenticateUser = async (req, res, next) => {
 // LIMITED BANNER ROUTES
 // ==========================================
 
+async function getActiveLimitedBanner(db, now) {
+  const result = await db.query(
+    `SELECT * FROM limited_banners
+     WHERE is_active = true AND start_date <= $1 AND end_date > $1
+     ORDER BY start_date DESC, id DESC LIMIT 1`,
+    [now],
+  );
+  return result.rows[0];
+}
+
 app.get("/api/banner/limited-status", async (req, res) => {
   try {
     const now = new Date();
-    const result = await pool.query(
-      `SELECT * FROM limited_banners 
-       WHERE is_active = true AND start_date <= $1 AND end_date > $1
-       ORDER BY start_date DESC LIMIT 1`,
-      [now],
-    );
+    const banner = await getActiveLimitedBanner(pool, now);
 
-    if (result.rows.length === 0) {
+    if (!banner) {
       return res.json({
         isActive: false,
         currentBanner: null,
@@ -209,7 +237,6 @@ app.get("/api/banner/limited-status", async (req, res) => {
       });
     }
 
-    const banner = result.rows[0];
     const timeRemaining = new Date(banner.end_date) - now;
     const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
     const hoursRemaining = Math.ceil(
@@ -229,6 +256,7 @@ app.get("/api/banner/limited-status", async (req, res) => {
         id: banner.id,
         name: banner.name,
         rateUpItem: banner.rate_up_item_id,
+        rateUpItemName: getFeaturedItem(banner.rate_up_item_id)?.name,
         startDate: banner.start_date,
         endDate: banner.end_date,
         daysRemaining,
@@ -262,15 +290,31 @@ app.post("/api/admin/banner/create", authenticateUser, async (req, res) => {
         .json({ error: "Akses ditolak: Hanya untuk Admin." });
     }
 
-    const { name, rateUpItemId, startDate, durationDays } = req.body;
-    const startDateObj = new Date(startDate);
+    const { name, rateUpItemId, startDate, durationDays } = req.body ?? {};
+    if (!getFeaturedItem(rateUpItemId)) {
+      return res
+        .status(400)
+        .json({ error: "Item rate-up harus berupa kosmetik SSR dari gacha." });
+    }
+    const startDateObj = new Date(typeof startDate === "string" ? startDate : NaN);
+    if (
+      typeof name !== "string" || !name.trim() ||
+      !Number.isFinite(startDateObj.getTime()) ||
+      !Number.isSafeInteger(durationDays) || durationDays < 1
+    ) {
+      return res.status(400).json({ error: "Data banner tidak valid." });
+    }
+
     const endDateObj = new Date(startDateObj);
-    endDateObj.setDate(endDateObj.getDate() + durationDays);
+    endDateObj.setUTCDate(endDateObj.getUTCDate() + durationDays);
+    if (!Number.isFinite(endDateObj.getTime())) {
+      return res.status(400).json({ error: "Durasi banner tidak valid." });
+    }
 
     const result = await pool.query(
       `INSERT INTO limited_banners (name, rate_up_item_id, start_date, end_date, is_active)
        VALUES ($1, $2, $3, $4, true) RETURNING *`,
-      [name, rateUpItemId, startDateObj, endDateObj],
+      [name.trim(), rateUpItemId, startDateObj, endDateObj],
     );
 
     res.json({
@@ -339,6 +383,12 @@ const COSMETIC_POOL = [
   },
 ];
 
+function getFeaturedItem(itemId) {
+  return COSMETIC_POOL.find(
+    (item) => item.id === itemId && item.rarity === "SSR" && !item.shopOnly,
+  );
+}
+
 app.get("/", (req, res) => {
   res.status(200).json({ message: "🚀 Backend is alive and running!" });
 });
@@ -347,41 +397,10 @@ app.get("/", (req, res) => {
 // AUTH ROUTES
 // ==========================================
 
-app.get("/api/auth/lookup-email", lookupEmailLimiter, async (req, res) => {
-  try {
-    const { username } = req.query;
-    if (!username || !username.trim()) {
-      return res.status(400).json({ error: "Username wajib diisi!" });
-    }
-
-    const result = await pool.query(
-      `SELECT supabase_uid FROM "users" WHERE username = $1 LIMIT 1`,
-      [username.trim()],
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: "User tidak ditemukan." });
-    }
-
-    const { data, error } = await supabaseAdmin.auth.admin.getUserById(
-      result.rows[0].supabase_uid,
-    );
-
-    if (error || !data?.user?.email) {
-      return res.status(404).json({ error: "User tidak ditemukan." });
-    }
-
-    res.json({ email: data.user.email });
-  } catch (err) {
-    console.error("Lookup Email Error:", err.message);
-    res.status(500).json({ error: "Gagal mencari akun." });
-  }
-});
-
 app.get("/api/auth/check-username", checkUsernameLimiter, async (req, res) => {
   try {
     const { username } = req.query;
-    if (!username || !username.trim()) {
+    if (typeof username !== "string" || !username.trim() || username.trim().length > 50) {
       return res.status(400).json({ error: "Username wajib diisi!" });
     }
 
@@ -400,8 +419,12 @@ app.get("/api/auth/check-username", checkUsernameLimiter, async (req, res) => {
 // FIX [MEDIUM]: Server-side password length check
 app.post("/api/auth/register", registerLimiter, async (req, res) => {
   try {
-    const { email, password, username } = req.body;
-    if (!email || !password || !username) {
+    const { email, password, username } = req.body ?? {};
+    if (
+      typeof email !== "string" || !email.trim() ||
+      typeof password !== "string" || !password ||
+      typeof username !== "string" || !username.trim()
+    ) {
       return res
         .status(400)
         .json({ error: "Email, password, dan username wajib diisi!" });
@@ -417,10 +440,20 @@ app.post("/api/auth/register", registerLimiter, async (req, res) => {
       return res.status(400).json({ error: "Username maksimal 50 karakter!" });
     }
 
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const { data, error } = await createAuthClient().auth.signUp({
+      email: email.trim(),
+      password,
+    });
     if (error) return res.status(400).json({ error: error.message });
     if (!data.user)
       return res.status(400).json({ error: "Registrasi gagal dilakukan." });
+
+    if (data.user.identities?.length === 0) {
+      return res.status(201).json({
+        message: "Silakan cek email untuk langkah berikutnya.",
+        session: null,
+      });
+    }
 
     try {
       await pool.query(
@@ -452,8 +485,11 @@ app.post("/api/auth/register", registerLimiter, async (req, res) => {
 
 app.post("/api/auth/login", authLimiter, async (req, res) => {
   try {
-    const { identifier, password } = req.body;
-    if (!identifier || !password) {
+    const { identifier, password } = req.body ?? {};
+    if (
+      typeof identifier !== "string" || !identifier.trim() ||
+      typeof password !== "string" || !password
+    ) {
       return res
         .status(400)
         .json({ error: "Email/Username dan password wajib diisi!" });
@@ -486,17 +522,26 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
       email = adminData.user.email;
     }
 
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await createAuthClient().auth.signInWithPassword({
       email,
       password,
     });
-    if (error) {
+    if (error?.status === 429) {
+      return res.status(429).json({ error: "Terlalu banyak percobaan login, coba lagi nanti." });
+    }
+    if (error || !data.session) {
       return res
         .status(400)
         .json({ error: "Email/Username atau Password salah." });
     }
 
-    res.json({ message: "Login sukses!", session: data.session });
+    res.json({
+      message: "Login sukses!",
+      session: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      },
+    });
   } catch (err) {
     console.error("Login Error:", err.message);
     res.status(500).json({ error: "Server error saat login." });
@@ -582,13 +627,30 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
   }
 });
 
+function isHabitId(value) {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0;
+  return typeof value === "string" &&
+    /^[1-9][0-9]{0,18}$/.test(value) &&
+    BigInt(value) <= 9223372036854775807n;
+}
+
 // FIX [LOW]: DB Transaction for habit completion
 app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
+  const habitId = req.params.id;
+  if (!isHabitId(habitId)) {
+    return res.status(400).json({ error: "ID quest tidak valid." });
+  }
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const habitId = parseInt(req.params.id);
     const userId = req.userId;
+
+    const userCheck = await client.query(
+      "SELECT gems, level, exp FROM users WHERE id = $1 FOR UPDATE",
+      [userId],
+    );
+    let { gems, level, exp } = userCheck.rows[0];
 
     const habitCheck = await client.query(
       "SELECT * FROM habits WHERE id = $1 AND user_id = $2 FOR UPDATE",
@@ -603,11 +665,15 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       return res.status(400).json({ error: "Habit already completed today!" });
     }
 
-    const completedTodayResult = await client.query(
-      "SELECT COUNT(*) FROM habits WHERE user_id = $1 AND is_completed = true",
+    const activityResult = await client.query(
+      `INSERT INTO daily_activity (user_id, activity_date, completed_count)
+       VALUES ($1, CURRENT_DATE, 1)
+       ON CONFLICT (user_id, activity_date)
+       DO UPDATE SET completed_count = daily_activity.completed_count + 1
+       RETURNING completed_count`,
       [userId],
     );
-    const completedToday = parseInt(completedTodayResult.rows[0].count);
+    const completedToday = Number(activityResult.rows[0].completed_count) - 1;
 
     let earnedExp = 50;
     let earnedGems = 30;
@@ -624,20 +690,6 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
        WHERE id = $1 AND user_id = $2`,
       [habitId, userId],
     );
-
-    await client.query(
-      `INSERT INTO daily_activity (user_id, activity_date, completed_count)
-       VALUES ($1, CURRENT_DATE, 1)
-       ON CONFLICT (user_id, activity_date)
-       DO UPDATE SET completed_count = daily_activity.completed_count + 1`,
-      [userId],
-    );
-
-    const userCheck = await client.query(
-      "SELECT gems, level, exp FROM users WHERE id = $1 FOR UPDATE",
-      [userId],
-    );
-    let { gems, level, exp } = userCheck.rows[0];
 
     gems += earnedGems;
     exp += earnedExp;
@@ -717,40 +769,123 @@ app.get("/api/activity-history", authenticateUser, async (req, res) => {
   }
 });
 
-app.get("/api/leaderboard/level", authenticateUser, async (req, res) => {
+const LEADERBOARD_PAGE_SIZE = 10;
+
+app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
+  const { type } = req.params;
+  if (type !== "level" && type !== "streak") {
+    return res.status(404).json({ error: "Leaderboard tidak ditemukan." });
+  }
+
+  const { page: rawPage = "1", q: rawSearch = "" } = req.query;
+  if (
+    typeof rawPage !== "string" || !/^[1-9][0-9]*$/.test(rawPage) ||
+    typeof rawSearch !== "string" || rawSearch.trim().length > 50
+  ) {
+    return res.status(400).json({ error: "Parameter leaderboard tidak valid." });
+  }
+
+  const offset = (Number(rawPage) - 1) * LEADERBOARD_PAGE_SIZE;
+  if (!Number.isSafeInteger(offset)) {
+    return res.status(400).json({ error: "Halaman leaderboard tidak valid." });
+  }
+
+  const search = rawSearch.trim();
+  const searchById = /^[0-9]+$/.test(search);
+  const searchValue = searchById ? search.replace(/^0+(?=[0-9])/, "") : search;
+  const players = type === "streak"
+    ? `SELECT u.id, u.username, u.level, u.last_login, u.equipped_border,
+              u.equipped_font, COALESCE(MAX(h.streak), 0) AS max_streak
+       FROM users u LEFT JOIN habits h ON h.user_id = u.id GROUP BY u.id`
+    : `SELECT id, username, level, exp, last_login, equipped_border,
+              equipped_font, 0 AS max_streak FROM users`;
+  const rank = type === "streak"
+    ? "ROW_NUMBER() OVER (ORDER BY max_streak DESC, level DESC, id ASC)"
+    : "RANK() OVER (ORDER BY level DESC, COALESCE(exp, 0) DESC)";
+
   try {
     const result = await pool.query(
-      `SELECT id, username, level, exp, equipped_border, equipped_font 
-       FROM users ORDER BY level DESC, exp DESC LIMIT 10`,
+      `WITH players AS (${players}),
+       ranked AS (SELECT players.*, ${rank} AS player_rank FROM players),
+       page AS (
+         SELECT * FROM ranked
+         WHERE $2 = '' OR CASE WHEN $3::boolean THEN id::text = $2
+                               ELSE strpos(lower(username), lower($2)) > 0 END
+         ORDER BY player_rank, id
+         LIMIT $4 OFFSET $5
+       )
+       SELECT
+         COALESCE(
+           (SELECT json_agg(page ORDER BY player_rank, id) FROM page),
+           '[]'::json
+         ) AS leaderboard,
+         (SELECT json_build_object('rank', player_rank, 'maxStreak', max_streak)
+          FROM ranked WHERE id = $1) AS standing`,
+      [req.userId, searchValue, searchById, LEADERBOARD_PAGE_SIZE + 1, offset],
     );
-    res.json({ leaderboard: result.rows });
+    const { leaderboard, standing } = result.rows[0];
+
+    res.json({
+      leaderboard: leaderboard.slice(0, LEADERBOARD_PAGE_SIZE),
+      hasNextPage: leaderboard.length > LEADERBOARD_PAGE_SIZE,
+      standing,
+    });
   } catch (err) {
-    console.error("Leaderboard Level Error:", err.message);
-    res.status(500).json({ error: "Gagal mengambil data Leaderboard Level" });
+    console.error("Leaderboard error:", err.message);
+    res.status(500).json({ error: "Gagal mengambil data leaderboard." });
   }
 });
 
-app.get("/api/leaderboard/streak", authenticateUser, async (req, res) => {
+app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
+  const playerId = req.params.id;
+  if (!isHabitId(playerId)) {
+    return res.status(400).json({ error: "ID pemain tidak valid." });
+  }
+
   try {
     const result = await pool.query(
-      `SELECT u.id, u.username, u.level, COALESCE(MAX(h.streak), 0) AS max_streak, u.equipped_border, u.equipped_font 
-       FROM users u LEFT JOIN habits h ON u.id = h.user_id
-       GROUP BY u.id ORDER BY max_streak DESC, u.level DESC LIMIT 10`,
+      `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme,
+              u.equipped_border, u.equipped_font,
+              activity.total_quests_completed AS "totalQuestsCompleted",
+              activity.active_days AS "activeDays",
+              (SELECT COUNT(*) FROM inventory WHERE user_id = u.id) AS "cosmeticsCount",
+              (SELECT COUNT(*) FROM gacha_history WHERE user_id = u.id) AS "totalPulls"
+       FROM users u
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(completed_count), 0) AS total_quests_completed,
+                COUNT(*) FILTER (WHERE completed_count > 0) AS active_days
+         FROM daily_activity WHERE user_id = u.id
+       ) activity
+       WHERE u.id = $1`,
+      [playerId],
     );
-    res.json({ leaderboard: result.rows });
+    const player = result.rows[0];
+    if (!player) {
+      return res.status(404).json({ error: "Pemain tidak ditemukan." });
+    }
+
+    res.json({
+      player: {
+        ...player,
+        totalQuestsCompleted: Number(player.totalQuestsCompleted),
+        activeDays: Number(player.activeDays),
+        cosmeticsCount: Number(player.cosmeticsCount),
+        totalPulls: Number(player.totalPulls),
+      },
+    });
   } catch (err) {
-    console.error("Leaderboard Streak Error:", err.message);
-    res.status(500).json({ error: "Gagal mengambil data Leaderboard Streak" });
+    console.error("Player showcase error:", err.message);
+    res.status(500).json({ error: "Gagal mengambil showcase pemain." });
   }
 });
 
 // FIX [LOW]: Validasi nama habit max 255 karakter
 app.post("/api/habits", authenticateUser, async (req, res) => {
   try {
-    const { name } = req.body;
+    const { name } = req.body ?? {};
     const userId = req.userId;
 
-    if (!name || name.trim() === "") {
+    if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ error: "Habit name cannot be empty!" });
     }
 
@@ -786,7 +921,7 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
 // FIX [LOW]: Validasi tipe itemId
 app.post("/api/gacha/equip", authenticateUser, async (req, res) => {
   try {
-    const { itemId } = req.body;
+    const { itemId } = req.body ?? {};
     const userId = req.userId;
 
     if (!itemId || typeof itemId !== "string") {
@@ -847,7 +982,7 @@ app.post("/api/gacha/equip", authenticateUser, async (req, res) => {
 // FIX [LOW]: Validasi tipe itemId
 app.post("/api/gacha/unequip", authenticateUser, async (req, res) => {
   try {
-    const { itemId } = req.body;
+    const { itemId } = req.body ?? {};
     const userId = req.userId;
 
     if (!itemId || typeof itemId !== "string") {
@@ -893,8 +1028,12 @@ app.post("/api/gacha/unequip", authenticateUser, async (req, res) => {
 });
 
 app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
+  const habitId = req.params.id;
+  if (!isHabitId(habitId)) {
+    return res.status(400).json({ error: "ID quest tidak valid." });
+  }
+
   try {
-    const habitId = parseInt(req.params.id);
     const userId = req.userId;
 
     await pool.query("DELETE FROM habits WHERE id = $1 AND user_id = $2", [
@@ -916,8 +1055,8 @@ app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
 // FIX [LOW]: Supporting DB client parameter for Atomic Transactions
 const HARD_PITY = 20;
 
-async function performGachaPull(client, userId, bannerType = "standard") {
-  const pityCol = bannerType === "limited" ? "limited_pity" : "standard_pity";
+async function performGachaPull(client, userId, featuredItem = null) {
+  const pityCol = featuredItem ? "limited_pity" : "standard_pity";
 
   const userRow = await client.query(
     `SELECT ${pityCol}, limited_guaranteed FROM users WHERE id = $1 FOR UPDATE`,
@@ -935,17 +1074,19 @@ async function performGachaPull(client, userId, bannerType = "standard") {
 
   if (isTopTier) {
     pity = 0;
-    if (bannerType === "limited") {
+    if (featuredItem) {
       const wasGuaranteed = guaranteed;
       const winLimited = guaranteed || Math.random() < 0.5;
 
       if (winLimited) {
-        pulledItem = COSMETIC_POOL.find((i) => i.id === "ssr_matrix");
+        pulledItem = featuredItem;
         guaranteed = false;
         bannerResult = wasGuaranteed ? "limited_guaranteed" : "limited_win";
       } else {
         const ssrPool = COSMETIC_POOL.filter(
-          (i) => i.rarity === "SSR" && !i.shopOnly && !i.limited,
+          (i) =>
+            i.rarity === "SSR" && !i.shopOnly && !i.limited &&
+            i.id !== featuredItem.id,
         );
         pulledItem = ssrPool[Math.floor(Math.random() * ssrPool.length)];
         guaranteed = true;
@@ -1036,6 +1177,21 @@ app.post(
         "SELECT gems FROM users WHERE id = $1 FOR UPDATE",
         [userId],
       );
+      let featuredItem = null;
+      if (bannerType === "limited") {
+        const banner = await getActiveLimitedBanner(client, new Date());
+        if (!banner) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({ error: "Tidak ada limited banner yang aktif." });
+        }
+
+        featuredItem = getFeaturedItem(banner.rate_up_item_id);
+        if (!featuredItem) {
+          await client.query("ROLLBACK");
+          return res.status(503).json({ error: "Hadiah limited banner belum tersedia." });
+        }
+      }
+
       if (userCheck.rows[0].gems < 50) {
         await client.query("ROLLBACK");
         return res
@@ -1047,7 +1203,7 @@ app.post(
         userId,
       ]);
 
-      const result = await performGachaPull(client, userId, bannerType);
+      const result = await performGachaPull(client, userId, featuredItem);
 
       await client.query(
         `INSERT INTO gacha_history (user_id, item_id, item_name, rarity, banner_type)
@@ -1116,7 +1272,7 @@ app.post("/api/shop/redeem", authenticateUser, async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const { itemId } = req.body;
+    const { itemId } = req.body ?? {};
     const userId = req.userId;
 
     if (!itemId || typeof itemId !== "string") {
@@ -1217,7 +1373,7 @@ app.post(
         [userId],
       );
 
-      const result = await performGachaPull(client, userId, "standard");
+      const result = await performGachaPull(client, userId);
 
       await client.query(
         `INSERT INTO gacha_history (user_id, item_id, item_name, rarity, banner_type)
@@ -1244,32 +1400,41 @@ app.post(
 );
 
 app.post("/api/habits/reorder", authenticateUser, async (req, res) => {
+  const { habitIds } = req.body ?? {};
+  if (!Array.isArray(habitIds) || !habitIds.every(isHabitId)) {
+    return res.status(400).json({ error: "habitIds harus berupa array ID quest yang valid." });
+  }
+
+  const userId = req.userId;
+  let client;
   try {
-    const { habitIds } = req.body;
-    const userId = req.userId;
-
-    if (!Array.isArray(habitIds)) {
-      return res.status(400).json({ error: "habitIds harus berupa array." });
-    }
-
-    await Promise.all(
-      habitIds.map((id, index) =>
-        pool.query(
-          "UPDATE habits SET sort_order = $1 WHERE id = $2 AND user_id = $3",
-          [index, id, userId],
-        ),
-      ),
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query(
+      "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+      [userId],
     );
 
-    const updatedHabits = await pool.query(
+    for (const [index, id] of habitIds.entries()) {
+      await client.query(
+        "UPDATE habits SET sort_order = $1 WHERE id = $2 AND user_id = $3",
+        [index, id, userId],
+      );
+    }
+
+    const updatedHabits = await client.query(
       "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
       [userId],
     );
 
+    await client.query("COMMIT");
     res.json({ habits: updatedHabits.rows });
   } catch (err) {
+    if (client) await client.query("ROLLBACK");
     console.error("Reorder habits error:", err.message);
     res.status(500).json({ error: "Server error saat reorder habits." });
+  } finally {
+    client?.release();
   }
 });
 

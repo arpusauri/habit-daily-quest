@@ -79,20 +79,6 @@ const POOL_ITEMS = [
   { name: "Golden Name Tag", rarity: "SR" },
 ];
 
-const LIMITED_POOL_ITEMS = [
-  { name: "Cyan Border", rarity: "R" },
-  { name: "Pink Text Font", rarity: "R" },
-  { name: "Obsidian Dark Theme", rarity: "SR" },
-  { name: "Golden Name Tag", rarity: "SR" },
-  { name: "Starforge Celestial Theme", rarity: "SSR" },
-  { name: "Notepad Theme", rarity: "SSR" },
-  { name: "Animated Cyberpunk Matrix", rarity: "SSR" },
-  { name: "Cyan Border", rarity: "R" },
-  { name: "Pink Text Font", rarity: "R" },
-  { name: "Obsidian Dark Theme", rarity: "SR" },
-  { name: "Golden Name Tag", rarity: "SR" },
-];
-
 function App() {
   const [notifications, setNotifications] = useState([]);
 
@@ -172,6 +158,7 @@ function App() {
   const [isRevealing, setIsRevealing] = useState(false);
   const [showShowcase, setShowShowcase] = useState(false);
   const [viewingPlayer, setViewingPlayer] = useState(null);
+  const playerRequestRef = useRef(null);
   const [activeTab, setActiveTab] = useState("quests");
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -207,6 +194,10 @@ function App() {
   }, []);
 
   useEffect(() => {
+    return () => playerRequestRef.current?.abort();
+  }, [session?.user?.id]);
+
+  useEffect(() => {
     if (!session) return;
 
     setDataLoading(true);
@@ -224,15 +215,16 @@ function App() {
       .finally(() => setDataLoading(false));
   }, [session?.user?.id]);
 
-  const authFetch = (url, options = {}) => {
+  const accessToken = session?.access_token;
+  const authFetch = useCallback((url, options = {}) => {
     return fetch(url, {
       ...options,
       headers: {
         ...options.headers,
-        Authorization: `Bearer ${session.access_token}`,
+        Authorization: `Bearer ${accessToken}`,
       },
     });
-  };
+  }, [accessToken]);
 
   const completeHabit = (habitId) => {
     if (typeof habitId === "string" && habitId.startsWith("temp_")) {
@@ -240,22 +232,7 @@ function App() {
       return;
     }
 
-    playSound("complete");
-    setActivityTrigger((prev) => prev + 1);
-
     const oldLevel = userData.level || 1;
-
-    const completedToday = habits.filter((h) => h.is_completed).length;
-    let earnedExp = 50;
-    let earnedGems = 30;
-
-    if (completedToday >= 10) {
-      earnedExp = 5;
-      earnedGems = 3;
-    } else if (completedToday >= 5) {
-      earnedExp = 25;
-      earnedGems = 15;
-    }
 
     setHabits((prev) =>
       prev.map((h) =>
@@ -264,27 +241,6 @@ function App() {
           : h,
       ),
     );
-
-    const currentExp = userData.exp || 0;
-    const currentLevel = userData.level || 1;
-    const newExp = currentExp + earnedExp;
-    const levelUp = newExp >= 100;
-
-    setUserData((prev) => ({
-      ...prev,
-      gems: prev.gems + earnedGems,
-      exp: levelUp ? newExp - 100 : newExp,
-      level: levelUp ? currentLevel + 1 : currentLevel,
-    }));
-
-    if (levelUp) setTimeout(() => playSound("level_up"), 100);
-
-    // Show notification dengan gems dan exp
-    const notificationMessage = levelUp
-      ? `+${earnedGems} Gems, +${earnedExp} XP, Level Up!`
-      : `+${earnedGems} Gems, +${earnedExp} XP`;
-
-    showSuccess("Quest Complete!", notificationMessage, 3000);
 
     authFetch(`${API_URL}/api/habits/${habitId}/complete`, { method: "POST" })
       .then((res) => res.json())
@@ -301,6 +257,11 @@ function App() {
         }
         setUserData(data.user);
         setHabits(data.habits);
+        setActivityTrigger((prev) => prev + 1);
+        playSound("complete");
+
+        const { earnedGems, earnedExp } = data.rewardInfo;
+        showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
 
         if (data.user.level > oldLevel) {
           setTimeout(() => playSound("level_up"), 100);
@@ -357,7 +318,7 @@ function App() {
       endpoint = "/api/gacha/pull",
       requireGems = true,
       body = {},
-      bannerType = "standard",
+      featuredItemName,
     } = options;
 
     if (requireGems && userData.gems < 50) {
@@ -381,8 +342,9 @@ function App() {
       }).then((res) => res.json());
 
       let delay = 30;
-      const animationPool =
-        bannerType === "limited" ? LIMITED_POOL_ITEMS : POOL_ITEMS;
+      const animationPool = featuredItemName
+        ? [...POOL_ITEMS, { name: featuredItemName, rarity: "SSR" }]
+        : POOL_ITEMS;
 
       for (let i = 0; i < 30; i++) {
         if (skipRef.current) break;
@@ -423,8 +385,6 @@ function App() {
           for (let i = 0; i < 6; i++) {
             if (skipRef.current) break;
 
-            const animationPool =
-              bannerType === "limited" ? LIMITED_POOL_ITEMS : POOL_ITEMS;
             setCurrentRollItem(
               i % 2 === 0
                 ? animationPool[i % animationPool.length]
@@ -745,52 +705,28 @@ function App() {
   };
 
   const handleViewPlayer = async (playerId) => {
-    const { data, error } = await supabase
-      .from("users")
-      .select(
-        "id, username, level, exp, created_at, last_login, equipped_theme, equipped_border, equipped_font",
-      )
-      .eq("id", playerId)
-      .single();
-    if (error || !data) return;
-
-    const [
-      { data: activityData },
-      { data: inventoryData },
-      { count: totalPulls },
-    ] = await Promise.all([
-      supabase
-        .from("daily_activity")
-        .select("completed_count")
-        .eq("user_id", playerId),
-      supabase.from("inventory").select("item_id").eq("user_id", playerId),
-      supabase
-        .from("gacha_history")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", playerId),
-    ]);
-
-    const totalQuestsCompleted = (activityData || []).reduce(
-      (sum, row) => sum + (row.completed_count || 0),
-      0,
-    );
-    const activeDays = (activityData || []).filter(
-      (row) => row.completed_count > 0,
-    ).length;
-
-    setViewingPlayer({
-      ...data,
-      totalQuestsCompleted,
-      activeDays,
-      cosmeticsCount: (inventoryData || []).length,
-      totalPulls: totalPulls || 0,
-    });
+    playerRequestRef.current?.abort();
+    const request = new AbortController();
+    playerRequestRef.current = request;
+    try {
+      const response = await authFetch(
+        `${API_URL}/api/players/${encodeURIComponent(playerId)}/showcase`,
+        { signal: request.signal },
+      );
+      if (!response.ok) throw new Error("Could not load player showcase.");
+      const { player } = await response.json();
+      if (!request.signal.aborted) setViewingPlayer(player);
+    } catch (error) {
+      if (!request.signal.aborted) showWarning("Error", error.message, 3000);
+    } finally {
+      if (playerRequestRef.current === request) playerRequestRef.current = null;
+    }
   };
 
-  const closeViewingPlayer = () => setViewingPlayer(null);
-
-  // bentuk data biar sesuai shape yang ShowcaseModal harapin
-  const viewingPlayerData = viewingPlayer; // udah lengkap dari handleViewPlayer
+  const closeViewingPlayer = () => {
+    playerRequestRef.current?.abort();
+    setViewingPlayer(null);
+  };
 
   const viewingPlayerCosmetics = viewingPlayer && {
     theme: viewingPlayer.equipped_theme,
@@ -1152,6 +1088,8 @@ function App() {
 
             {activeTab === "leaderboard" && (
               <LeaderboardSection
+                apiUrl={API_URL}
+                authFetch={authFetch}
                 onViewPlayer={handleViewPlayer}
                 currentUser={userData}
                 currentUserId={userData.id}
@@ -1184,7 +1122,7 @@ function App() {
         <ShowcaseModal
           isOpen={!!viewingPlayer}
           onClose={closeViewingPlayer}
-          userData={viewingPlayerData}
+          userData={viewingPlayer}
           equippedCosmetics={viewingPlayerCosmetics}
         />
       )}

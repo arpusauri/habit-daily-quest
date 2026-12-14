@@ -1,151 +1,64 @@
-import React, { useState, useEffect, useRef } from "react";
-import { supabase } from "../supabaseClient";
+import { useState, useEffect, useRef } from "react";
 
 import LeftArrowIcon from "../assets/icons/left-arrow.svg?react";
 import RightArrowIcon from "../assets/icons/right-arrow.svg?react";
 
-const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
-  const [tab, setTab] = useState("level"); // 'level' | 'streak'
+const ITEMS_PER_PAGE = 10;
+
+const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, currentUser, currentUserId }) => {
+  const [tab, setTab] = useState("level");
   const [leaderboard, setLeaderboard] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  // State untuk Paging
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [page, setPage] = useState(1);
-  const ITEMS_PER_PAGE = 10;
-  const [hasNextPage, setHasNextPage] = useState(true);
-
-  // Referensi bagian atas list
+  const [hasNextPage, setHasNextPage] = useState(false);
+  const [standing, setStanding] = useState(null);
   const listTopRef = useRef(null);
+  const search = searchQuery.trim();
 
-  // State Peringkat
-  const [myRank, setMyRank] = useState("...");
-  const [myStreakRank, setMyStreakRank] = useState("...");
-  const [myMaxStreak, setMyMaxStreak] = useState(0);
-
-  // Reset page ke 1 kalau ganti tab atau ketik search
-  useEffect(() => {
+  const changeSearch = (value) => {
+    setSearchQuery(value);
     setPage(1);
-  }, [tab, searchQuery]);
-
-  useEffect(() => {
-    if (searchQuery.trim() === "") {
-      fetchLeaderboard();
-      return;
-    }
-
-    const timeout = setTimeout(() => searchPlayers(searchQuery), 300);
-    return () => clearTimeout(timeout);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, tab, page]);
-
-  // Kalkulasi Peringkat Global User
-  useEffect(() => {
-    const fetchGlobalRank = async () => {
-      if (!currentUser?.level) return;
-
-      const userLevel = currentUser.level || 1;
-      const userExp = currentUser.exp || 0;
-
-      const { count, error } = await supabase
-        .from("users")
-        .select("*", { count: "exact", head: true })
-        .or(
-          `level.gt.${userLevel},and(level.eq.${userLevel},exp.gt.${userExp})`,
-        );
-
-      if (!error && count !== null) {
-        setMyRank(`#${count + 1}`);
-      } else {
-        setMyRank("N/A");
-      }
-    };
-
-    fetchGlobalRank();
-  }, [currentUser]);
-
-  const searchPlayers = async (query) => {
-    setLoading(true);
-    try {
-      const isNumeric = /^\d+$/.test(query.trim());
-      const { data, error } = isNumeric
-        ? await supabase
-            .from("users")
-            .select("id, username, level, exp, last_login")
-            .eq("id", query.trim())
-        : await supabase
-            .from("users")
-            .select("id, username, level, exp, last_login")
-            .ilike("username", `%${query.trim()}%`)
-            .limit(ITEMS_PER_PAGE);
-
-      if (error) throw error;
-      setLeaderboard(data || []);
-      setHasNextPage(false);
-    } catch (err) {
-      console.error("Error searching players:", err.message);
-    } finally {
-      setLoading(false);
-    }
   };
 
-  const fetchLeaderboard = async () => {
-    setLoading(true);
-    const from = (page - 1) * ITEMS_PER_PAGE;
-    const to = from + ITEMS_PER_PAGE - 1;
+  const changeTab = (value) => {
+    setTab(value);
+    setPage(1);
+  };
 
-    try {
-      if (tab === "level") {
-        const { data, error } = await supabase
-          .from("users")
-          .select("id, username, level, exp, last_login")
-          .order("level", { ascending: false })
-          .order("exp", { ascending: false })
-          .range(from, to + 1);
-
-        if (error) throw error;
-
-        const hasMore = data.length > ITEMS_PER_PAGE;
-        setLeaderboard(hasMore ? data.slice(0, ITEMS_PER_PAGE) : data);
-        setHasNextPage(hasMore);
-      } else {
-        const { data, error } = await supabase
-          .from("users")
-          .select("id, username, level, last_login, habits(streak)");
-
-        if (error) throw error;
-
-        const processed = (data || []).map((user) => {
-          const maxStreak =
-            user.habits && user.habits.length > 0
-              ? Math.max(...user.habits.map((h) => h.streak || 0))
-              : 0;
-          return { ...user, max_streak: maxStreak };
-        });
-
-        processed.sort(
-          (a, b) => b.max_streak - a.max_streak || b.level - a.level,
+  useEffect(() => {
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const params = new URLSearchParams({ page, q: search });
+        const response = await authFetch(
+          `${apiUrl}/api/leaderboard/${tab}?${params}`,
+          { signal: request.signal },
         );
-
-        const myIndex = processed.findIndex((p) => p.id === currentUserId);
-        if (myIndex !== -1) {
-          setMyStreakRank(`#${myIndex + 1}`);
-          setMyMaxStreak(processed[myIndex].max_streak);
-        } else {
-          setMyStreakRank("N/A");
-          setMyMaxStreak(0);
+        if (!response.ok) throw new Error("Could not load leaderboard.");
+        const result = await response.json();
+        if (request.signal.aborted) return;
+        setLeaderboard(result.leaderboard);
+        setHasNextPage(result.hasNextPage);
+        setStanding(result.standing);
+      } catch {
+        if (!request.signal.aborted) {
+          setLoadError(true);
+          setStanding(null);
         }
-
-        const hasMore = processed.length > to + 1;
-        setLeaderboard(processed.slice(from, to + 1));
-        setHasNextPage(hasMore);
+      } finally {
+        if (!request.signal.aborted) setLoading(false);
       }
-    } catch (err) {
-      console.error("Error loading leaderboard:", err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+    }, search ? 300 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [apiUrl, authFetch, page, search, tab, currentUser?.level, currentUser?.exp]);
 
   const getRankBadge = (index) => {
     const actualRank = (page - 1) * ITEMS_PER_PAGE + index + 1;
@@ -174,13 +87,13 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
               type="text"
               placeholder="Search Username / UID..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               className="w-full bg-white border-2 border-[#1e720f]/30 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f] transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery("")}
+                onClick={() => changeSearch("")}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-700 cursor-pointer"
               >
                 Clear
@@ -194,7 +107,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
             {/* Ditambahkan cursor-pointer pada tombol sidebar */}
             <button
               type="button"
-              onClick={() => setTab("level")}
+              onClick={() => changeTab("level")}
               className={`w-full text-left px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer transition-all ${
                 tab === "level"
                   ? "bg-[#51b330]/10 text-[#1e720f] border-[#51b330]"
@@ -205,7 +118,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
             </button>
             <button
               type="button"
-              onClick={() => setTab("streak")}
+              onClick={() => changeTab("streak")}
               className={`w-full text-left px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer transition-all ${
                 tab === "streak"
                   ? "bg-[#51b330]/10 text-[#1e720f] border-[#51b330]"
@@ -224,7 +137,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
               type="text"
               placeholder="Cari username / UID..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               className="w-full bg-white border-2 border-[#1e720f]/30 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f] transition-colors"
             />
           </div>
@@ -233,7 +146,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
           <div className="flex sm:hidden gap-2 mb-4">
             <button
               type="button"
-              onClick={() => setTab("level")}
+              onClick={() => changeTab("level")}
               className={`flex-1 py-2 text-xs font-black rounded-md cursor-pointer transition-all ${
                 tab === "level"
                   ? "bg-[#51b330] text-white"
@@ -244,7 +157,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
             </button>
             <button
               type="button"
-              onClick={() => setTab("streak")}
+              onClick={() => changeTab("streak")}
               className={`flex-1 py-2 text-xs font-black rounded-md cursor-pointer transition-all ${
                 tab === "streak"
                   ? "bg-[#51b330] text-white rounded-l-none border-l-0"
@@ -271,10 +184,14 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
                 <div className="py-16 text-center text-gray-400 text-sm animate-pulse">
                   Loading...
                 </div>
+              ) : loadError ? (
+                <div role="alert" className="py-16 text-center text-red-600 text-sm">
+                  Could not load the leaderboard. Try opening it again.
+                </div>
               ) : leaderboard.length === 0 ? (
                 <div className="py-16 text-center text-gray-400 text-sm">
-                  {searchQuery
-                    ? `Player "${searchQuery}" not found.`
+                  {search
+                    ? `Player "${search}" not found.`
                     : "No players found."}
                 </div>
               ) : (
@@ -324,7 +241,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
                   ))}
 
                   {/* KONTROL PAGING */}
-                  {!searchQuery && (
+                  {!search && (
                     <div className="flex items-center justify-center gap-4 pt-6 mt-4 border-t border-gray-100">
                       <button
                         disabled={page === 1}
@@ -387,7 +304,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
                   <p
                     className={`text-4xl font-black ${tab === "level" ? "text-[#1e720f]" : "text-orange-600"}`}
                   >
-                    {tab === "level" ? myRank : myStreakRank}
+                    {standing ? `#${standing.rank}` : loading ? "..." : "N/A"}
                   </p>
                 </div>
                 <div className="text-right">
@@ -403,7 +320,7 @@ const LeaderboardSection = ({ onViewPlayer, currentUser, currentUserId }) => {
                   >
                     {tab === "level"
                       ? `Lv. ${currentUser?.level || 1}`
-                      : `${myMaxStreak} Hari`}
+                      : `${standing?.maxStreak || 0} Hari`}
                   </div>
                 </div>
               </div>
