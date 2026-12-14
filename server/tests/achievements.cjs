@@ -120,6 +120,9 @@ async function verify() {
     await assert.rejects(db.query("SELECT * FROM public.record_achievements(2)"),/permission denied/);
     await db.exec("RESET ROLE");
   }
+  const profileMigration = fs.readFileSync("server/migrations/20261215_profile_customization.sql","utf8");
+  await db.exec(profileMigration);
+  await db.exec(profileMigration);
   const base=await startApi();
   async function api(url,status=200,body,token="player-two"){
     const r=await fetch(base+url,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -147,7 +150,34 @@ async function verify() {
   const showcase=(await api("/api/players/2/showcase")).player;
   assert.equal(showcase.equipped_badge,'level_5');assert.ok(showcase.achievementIds.includes("level_5"));
   assert.ok(!showcase.achievements);
-  await post('level_5','unequip');
+  const save = (profile, pins = [], status = 200) => api("/api/profile", status, {profile, pins, userId: 3});
+  await api("/api/profile",401,{profile:{},pins:[]},"invalid");
+  await save({bio: "x".repeat(101)}, [], 400);
+  await save({bio: "a\nb"}, [], 400);
+  await save({avatar: "unknown"}, [], 400);
+  await save({gems: "999"}, [], 400);
+  await save({avatar: "lion"}, [], 403);
+  await save({banner: "aurora"}, [], 403);
+  await save({title: "The Disciplined"}, [], 403);
+  await save({}, ["level_25"], 403);
+  await save({}, ["level_5", "level_5"], 400);
+  const pins = ["level_5", "level_10", "totalPulls_1"];
+  await save({}, [...pins,"cosmeticsCount_1"], 400);
+  const profile = {bio: "One day at a time", avatar:"owl", banner:"summit", title:"Trailblazer"};
+  await save(profile, pins);
+  assert.deepEqual((await dash()).profile, profile);
+  const view = (await api("/api/players/2/showcase")).player;
+  assert.deepEqual(view.profile, profile);
+  assert.equal(view.badge_three, pins[2]);
+  assert.ok(!view.profileOptions && !view.inventory);
+  await post("cosmeticsCount_1", "equip", 409);
+  await post("level_10", "unequip");
+  assert.equal((await dash()).badge_two, pins[2]);
+  await post("level_5", "unequip");
+  await post("totalPulls_1", "unequip");
+  await save({});
+  assert.deepEqual((await dash()).profile, {});
+  console.log("PASS profile migration, validation, ownership, public view, three badge slots, reset");
   await db.exec("UPDATE users SET shards=NULL WHERE id=2; UPDATE daily_activity SET completed_count=21 WHERE user_id='2' AND activity_date='2026-01-01'");
   await post("totalPulls_1","claim");
   assert.equal((await db.query("select shards from users where id=2")).rows[0].shards,10);
@@ -156,6 +186,25 @@ async function verify() {
   await db.exec("UPDATE daily_activity SET completed_count=1 WHERE user_id='2'; UPDATE users SET shards=2000 WHERE id=2");
   assert.ok((await dash()).achievements.some(a=>a.id==="totalQuestsCompleted_25"));
   await api("/api/shop/redeem",200,{itemId:"r_blue"});
+  for (const field of ["theme","font","frame","accent"]) await save({[field]:"r_blue"}, [], 400);
+  const equip = (itemId,status=200) => api("/api/gacha/equip",status,{itemId});
+  await equip("sr_dark",409);
+  await equip("prism",409);
+  await equip("flare",409);
+  await equip("sr_dark_fake",400);
+  await db.exec("UPDATE users SET level=25 WHERE id=2");
+  const themes = ["sr_dark","ssr_matrix","ssr_starforge","ssr_notepad","shop_aurora"];
+  for(const itemId of [...themes,"sr_gold","shop_crown","r_pink"]){
+    await db.query("INSERT INTO inventory(user_id,item_id) VALUES(2,$1)",[itemId]);
+  }
+  for(const [slot,ids] of Object.entries({equipped_theme:themes,equipped_font:["sr_gold","shop_crown","r_pink","mono"],equipped_border:["r_blue","gold","prism","flare"]})){
+    for(const itemId of ids){
+      assert.equal((await equip(itemId)).user[slot],itemId);
+      assert.equal((await api("/api/players/2/showcase")).player[slot],itemId);
+      assert.equal((await api("/api/gacha/unequip",200,{itemId})).user[slot],null);
+    }
+  }
+  console.log("PASS all themes, fonts and frames, ownership checks, showcase sync and unequip");
   await api("/api/gacha/pull",200,{bannerType:"standard"});
   await api("/api/shop/buy-ticket",200,{});
   const refreshed=await dash();

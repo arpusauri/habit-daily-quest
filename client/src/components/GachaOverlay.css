@@ -37,7 +37,7 @@
   width: var(--gacha-card-width);
   height: var(--gacha-card-height);
   border-radius: 0.5rem;
-  outline: 2px solid #1e720f;
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
   pointer-events: none;
   transform: translate(-50%, -50%);
@@ -121,7 +121,7 @@
 
 @keyframes gacha-reel-settle {
   0%, 86% { box-shadow: 0 0 0 0 transparent; }
-  90%, 100% { box-shadow: 0 0 0 3px rgb(30 114 15 / 0.16); }
+  90%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--highlight) 25%, transparent); }
 }
 
 @keyframes gacha-gold-glow {

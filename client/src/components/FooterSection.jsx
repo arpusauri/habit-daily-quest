@@ -1,5 +1,3 @@
-import React from "react";
-
 const Footer = () => {
   const footerColumns = [
     {
@@ -47,13 +45,13 @@ const Footer = () => {
   ];
 
   return (
-    <footer className="w-full bg-gray-100 border-t border-gray-200">
+    <footer className="w-full bg-sunken border-t border-line">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
         {/* Grid Columns */}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-8">
           {footerColumns.map((col) => (
             <div key={col.title}>
-              <h3 className="text-sm font-black text-[#1e720f] mb-3">
+              <h3 className="text-sm font-black text-brand mb-3">
                 {col.title}
               </h3>
               <ul className="space-y-2">
@@ -69,7 +67,7 @@ const Footer = () => {
                           ? "noopener noreferrer"
                           : undefined
                       }
-                      className="text-sm text-gray-600 hover:text-[#51b330] transition-colors"
+                      className="text-sm text-muted hover:text-brand transition-colors"
                     >
                       {link.label}
                     </a>
@@ -81,7 +79,7 @@ const Footer = () => {
 
           {/* Social Column */}
           <div>
-            <h3 className="text-sm font-black text-[#1e720f] mb-3">Social</h3>
+            <h3 className="text-sm font-black text-brand mb-3">Social</h3>
             <ul className="space-y-2">
               {socialLinks.map((social) => (
                 <li key={social.label}>
@@ -95,9 +93,9 @@ const Footer = () => {
                         ? "noopener noreferrer"
                         : undefined
                     }
-                    className="flex items-center gap-2 text-sm text-gray-600 hover:text-[#51b330] transition-colors"
+                    className="flex items-center gap-2 text-sm text-muted hover:text-brand transition-colors"
                   >
-                    <span className="w-6 h-6 rounded-md bg-white border border-gray-300 flex items-center justify-center text-[9px] font-black text-gray-500 shrink-0">
+                    <span className="w-6 h-6 rounded-md bg-panel border border-edge flex items-center justify-center text-[9px] font-black text-muted shrink-0">
                       {social.icon}
                     </span>
                     {social.label}
@@ -109,21 +107,21 @@ const Footer = () => {
         </div>
 
         {/* Divider */}
-        <div className="border-t border-gray-200 mt-8 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-xs text-gray-500">
+        <div className="border-t border-line mt-8 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <p className="text-xs text-muted">
             © {new Date().getFullYear()} Gambit. All rights reserved.
           </p>
 
           <div className="flex items-center gap-6">
             <a
               href="#"
-              className="text-xs text-gray-500 hover:text-[#51b330] transition-colors"
+              className="text-xs text-muted hover:text-brand transition-colors"
             >
               Privacy Policy
             </a>
             <a
               href="#"
-              className="text-xs text-gray-500 hover:text-[#51b330] transition-colors"
+              className="text-xs text-muted hover:text-brand transition-colors"
             >
               Terms of Service
             </a>

@@ -1,0 +1,23 @@
+.profile-frame {
+  border: 2px solid var(--highlight);
+  background: color-mix(in srgb, var(--highlight) 12%, white);
+  color: var(--action);
+}
+.profile-frame[data-frame="r_blue"] { border-color: #22d3ee; background: #cffafe; color: #155e75; }
+.profile-frame[data-frame="gold"] { border: 4px double #ce8911; background: #fef3c7; color: #78350f; }
+.profile-frame:is([data-frame="prism"],[data-frame="flare"]) {
+  border: 3px solid transparent;
+  color: #312e81;
+  background: linear-gradient(white, #f1f5ff) padding-box,
+    linear-gradient(125deg, #00accb, #855cea, #ee77c4, #fac040, #00accb) border-box;
+  background-size: 100% 100%, 240% 100%;
+}
+.profile-frame[data-frame="flare"] {
+  background-image: linear-gradient(#fffef3,#fff6c7), linear-gradient(125deg, #c35200, #ffad00, #ffeaaa, #ef6600);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .profile-frame:is([data-frame="prism"],[data-frame="flare"]) {
+    animation: profile-shine 3s ease-in-out infinite alternate;
+  }
+}
+@keyframes profile-shine { to { background-position: 0 0, 100% 0; } }

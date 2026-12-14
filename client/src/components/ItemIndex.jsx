@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
+import { bonusStyles, inventoryStyles, ITEM_NAME_MAP } from "./itemNames";
+
 const MASTER_ITEMS = [
+  ...bonusStyles.map(style => ({
+    ...style,
+    name: ITEM_NAME_MAP[style.id],
+    desc: style.level ? "Reach level " + style.level : "Included with " + ITEM_NAME_MAP[style.parent],
+  })),
+  { id: "ssr_notepad", name: "Notepad Theme", category: "THEMES", rarity: "SSR", desc: "Lined paper, blue ink and red accents." },
   {
     id: "r_blue",
     name: "Cyan Border",
@@ -86,8 +94,7 @@ const ItemIndex = ({ userData, onClose }) => {
     return () => dialog.close();
   }, []);
 
-  const inventory = Array.isArray(userData?.inventory) ? userData.inventory : [];
-  const ownedIds = new Set(inventory.map((item) => item?.id ?? item));
+  const ownedIds = new Set(inventoryStyles(userData));
   const ownedCount = MASTER_ITEMS.filter((item) => ownedIds.has(item.id)).length;
   const visibleItems = MASTER_ITEMS.filter(
     (item) => activeCategory === "ALL" || item.category === activeCategory,
@@ -102,15 +109,15 @@ const ItemIndex = ({ userData, onClose }) => {
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-hidden rounded-lg border border-gray-200 bg-white p-0 text-gray-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+      className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-hidden rounded-lg border border-line bg-panel p-0 text-copy shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
       <div className="flex max-h-[85dvh] flex-col">
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-gray-200 px-4 py-4 sm:px-6">
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-4 py-4 sm:px-6">
           <div>
-            <h2 id="item-index-title" className="text-xl font-black text-[#1e720f]">
+            <h2 id="item-index-title" className="text-xl font-black text-brand">
               Item Index
             </h2>
-            <p id="item-index-count" className="mt-0.5 text-xs text-gray-500">
+            <p id="item-index-count" className="mt-0.5 text-xs text-muted">
               {ownedCount} / {MASTER_ITEMS.length} unlocked
             </p>
           </div>
@@ -118,7 +125,7 @@ const ItemIndex = ({ userData, onClose }) => {
             type="button"
             aria-label="Close Item Index"
             onClick={onClose}
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-xl font-bold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-[#1e720f]"
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-xl font-bold text-muted transition-colors hover:bg-sunken hover:text-copy focus-visible:outline-2 focus-visible:outline-brand"
           >
             <span aria-hidden="true">&times;</span>
           </button>
@@ -127,7 +134,7 @@ const ItemIndex = ({ userData, onClose }) => {
         <div
           role="group"
           aria-label="Item categories"
-          className="flex shrink-0 gap-5 overflow-x-auto border-b border-gray-200 bg-gray-50 px-4 sm:gap-6 sm:px-6"
+          className="flex shrink-0 gap-5 overflow-x-auto border-b border-line bg-board px-4 sm:gap-6 sm:px-6"
         >
           {CATEGORIES.map((category) => (
             <button
@@ -135,10 +142,10 @@ const ItemIndex = ({ userData, onClose }) => {
               type="button"
               aria-pressed={activeCategory === category.id}
               onClick={() => setActiveCategory(category.id)}
-              className={`shrink-0 cursor-pointer whitespace-nowrap border-b-4 px-0.5 pt-3 pb-2 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1e720f] ${
+              className={`shrink-0 cursor-pointer whitespace-nowrap border-b-4 px-0.5 pt-3 pb-2 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${
                 activeCategory === category.id
-                  ? "border-[#1e720f] text-[#1e720f]"
-                  : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
+                  ? "border-brand text-brand"
+                  : "border-transparent text-muted hover:border-edge hover:text-copy"
               }`}
             >
               {category.label}
@@ -155,8 +162,8 @@ const ItemIndex = ({ userData, onClose }) => {
               return (
                 <li
                   key={item.id}
-                  className={`flex flex-col gap-2 rounded-xl border border-t-4 border-gray-200 p-4 ${
-                    isOwned ? `bg-white shadow-sm ${rarity.accent}` : "border-t-gray-300 bg-gray-50"
+                  className={`flex flex-col gap-2 rounded-xl border border-t-4 border-line p-4 ${
+                    isOwned ? `bg-panel shadow-sm ${rarity.accent}` : "border-t-edge bg-board"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -175,16 +182,16 @@ const ItemIndex = ({ userData, onClose }) => {
                         </span>
                       )}
                     </div>
-                    <span className={`text-xs font-bold ${isOwned ? "text-[#1e720f]" : "text-gray-500"}`}>
+                    <span className={`text-xs font-bold ${isOwned ? "text-brand" : "text-muted"}`}>
                       {isOwned ? "Owned" : "Locked"}
                     </span>
                   </div>
 
-                  <h3 className={`text-sm font-bold ${isOwned ? "text-gray-900" : "text-gray-600"}`}>
+                  <h3 className={`text-sm font-bold ${isOwned ? "text-copy" : "text-muted"}`}>
                     {isOwned ? item.name : "???"}
                   </h3>
-                  <p className="text-xs leading-relaxed text-gray-600">
-                    {isOwned
+                  <p className="text-xs leading-relaxed text-muted">
+                    {isOwned || item.parent || item.level
                       ? item.desc
                       : item.shopOnly
                         ? "Dapatkan item ini dari Shop menggunakan Shards."

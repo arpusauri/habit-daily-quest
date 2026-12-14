@@ -1,0 +1,157 @@
+/* Nested player cards use the owner's palette, independently of the viewer. */
+@theme inline {
+  --color-panel: var(--panel);
+  --color-board: var(--board);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-copy: var(--copy);
+  --color-muted: var(--muted);
+  --color-brand: var(--brand);
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-highlight: var(--highlight);
+  --color-tint: var(--tint);
+  --color-nav: var(--nav);
+  --color-danger: var(--danger);
+  --color-price: var(--price);
+}
+
+[data-game-theme] {
+  color-scheme: light;
+  --page: white;
+  --panel: white;
+  --board: #f9fafb;
+  --sunken: #f3f4f6;
+  --line: #e5e7eb;
+  --edge: #c7ced8;
+  --copy: #172032;
+  --muted: #586477;
+  --brand: #1e720f;
+  --action: #327f1e;
+  --action-hover: #236917;
+  --highlight: #51b330;
+  --nav: #367c29;
+  --tint: #ebf9e6;
+  --price: #865b22;
+  --danger: #bd2836;
+  --art: none;
+  --face: ui-sans-serif, system-ui, sans-serif;
+  color: var(--copy);
+  font-family: var(--face);
+}
+
+[data-game-theme="sr_dark"] {
+  color-scheme: dark;
+  --page: #101016; --panel: #20202b; --board: #191922; --sunken: #292837;
+  --line: #383748; --edge: #57536a; --copy: #f4f3fc; --muted: #b5b3c8;
+  --brand: #c4b5fd; --action: #7542d3; --action-hover: #6330c1;
+  --highlight: #ae8bff; --nav: #201c30; --tint: #32264c;
+  --art: radial-gradient(ellipse at 50% 0, #7542d322, transparent 68%);
+}
+
+[data-game-theme="ssr_matrix"] {
+  color-scheme: dark;
+  --page: #010704; --panel: #071a10; --board: #041008; --sunken: #0a2616;
+  --line: #18472d; --edge: #277446; --copy: #c5ffda; --muted: #78ce9c;
+  --brand: #55ff91; --action: #08753b; --action-hover: #075a30;
+  --highlight: #21ee6c; --nav: #04160c; --tint: #08361b;
+  --face: ui-monospace, Consolas, monospace;
+  --art: linear-gradient(90deg, #2aff6508 1px, transparent 1px), linear-gradient(#2aff6508 1px, transparent 1px);
+}
+[data-game-theme="shop_aurora"] {
+  color-scheme: dark;
+  --page: #0a1027; --panel: #1d2345; --board: #141936; --sunken: #292853;
+  --line: #383d68; --edge: #5d6397; --copy: #effbff; --muted: #c0c6eb;
+  --brand: #8ceaf6; --action: #9335bb; --action-hover: #762a9c;
+  --highlight: #ed8afc; --nav: #19183d; --tint: #37295c;
+  --art: radial-gradient(ellipse at 10% 0%, #d333ed44, transparent 56%),
+    radial-gradient(ellipse at 85% 30%, #0de4fc38, transparent 52%),
+    linear-gradient(145deg, transparent 38%, #6650e533 56%, transparent 75%);
+}
+[data-game-theme="ssr_starforge"] {
+  color-scheme: dark;
+  --page: #0a1020; --panel: #192339; --board: #10192d; --sunken: #25304a;
+  --line: #414052; --edge: #71614d; --copy: #fff5dc; --muted: #c9c3b5;
+  --brand: #ffd680; --action: #a05412; --action-hover: #854108;
+  --highlight: #ffbd4a; --nav: #141a2d; --tint: #39302a;
+  --art: radial-gradient(ellipse at 80% 0%, #d776163d, transparent 56%),
+    radial-gradient(ellipse at 5% 50%, #6944be33, transparent 59%);
+}
+[data-game-theme="ssr_notepad"] {
+  --page: #fffae8; --panel: #fffef6; --board: #fff8dc; --sunken: #f8efce;
+  --line: #d0dcec; --edge: #a8bada; --copy: #1c3658; --muted: #4e6382;
+  --brand: #ae3036; --action: #b33b3b; --action-hover: #932e32;
+  --highlight: #e75c55; --nav: #263e60; --tint: #ffebe1;
+  --art: linear-gradient(to right, transparent 6%, #e75c5555 6%, #e75c5555 calc(6% + 1px), transparent calc(6% + 1px)),
+    repeating-linear-gradient(transparent 0 27px, #5274ac25 27px 28px);
+}
+
+:is([data-game-theme="sr_dark"],[data-game-theme^="ssr_"]:not([data-game-theme="ssr_notepad"]),[data-game-theme="shop_aurora"]) {
+  --price: #ffd588;
+  --danger: #ffa7ad;
+}
+
+.game-shell, .profile-card {
+  background-color: var(--page);
+  background-image: var(--art);
+}
+.game-shell { isolation: isolate; }
+.game-nav .player-name[data-font] { background-color: #10182766; border-radius: 3px; padding: 3px 6px; }
+.game-shell > footer { position: relative; }
+.game-shell > div > header { border-bottom: 1px solid var(--highlight); }
+.profile-card {
+  --ink: var(--action);
+  background-color: var(--panel);
+}
+[data-game-theme="ssr_matrix"]:is(.game-shell,.profile-card) { background-size: 30px 30px; }
+[data-game-theme="shop_aurora"] .game-nav {
+  background-image: linear-gradient(105deg,#29194d,transparent 50%,#10425b);
+}
+[data-game-theme="ssr_starforge"]:is(.game-shell,.profile-card) {
+  background-image: radial-gradient(circle at 10px 12px, #ffe3a588 0.8px, transparent 1.4px),
+    radial-gradient(circle at 22px 49px, #ffffff66 0.6px, transparent 1px), var(--art);
+  background-size: 151px 107px, 89px 83px, auto, auto;
+}
+
+.code-rain {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-around;
+  color: #3cff81;
+  opacity: .24;
+  mask-image: linear-gradient(90deg, black, #0004 30% 70%, black);
+}
+.code-rain span {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  height: max-content;
+  font: 13px monospace;
+  mask-image: linear-gradient(transparent,black);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .code-rain span { animation: rain-fall linear infinite; }
+}
+@keyframes rain-fall {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(100vh); }
+}
+
+.player-name[data-font="mono"] { font-family: ui-monospace, Consolas, monospace; letter-spacing: -.04em; }
+.player-name[data-font="r_pink"] { font-family: Georgia, serif; font-style: italic; color: #f78cbf; }
+.player-name[data-font="sr_gold"] { color: #ffdb68; text-shadow: 0 0 12px #ffbc3244; }
+.player-name[data-font="shop_crown"] {
+  background-image: linear-gradient(100deg,#65ecff,#f5a0fc,#ffe888);
+  background-clip: text;
+  color: transparent;
+}
+.profile-card:is([data-game-theme="default"],[data-game-theme="ssr_notepad"]) .player-name[data-font="sr_gold"] { color: #996000; }
+.profile-card:is([data-game-theme="default"],[data-game-theme="ssr_notepad"]) .player-name[data-font="r_pink"] { color: #bc296e; }
+.profile-card:is([data-game-theme="default"],[data-game-theme="ssr_notepad"]) .player-name[data-font="shop_crown"] {
+  background-image: linear-gradient(100deg,#006e88,#a82596,#975000);
+}
+
+.theme-sample { background-color: var(--page); background-image: var(--art); }

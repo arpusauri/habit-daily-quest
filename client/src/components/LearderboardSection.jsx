@@ -5,6 +5,19 @@ import RightArrowIcon from "../assets/icons/right-arrow.svg?react";
 
 const ITEMS_PER_PAGE = 10;
 
+function StreakBadge({ days }) {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-highlight/40 bg-tint px-2 py-1 font-black tabular-nums text-brand">
+      {days > 0 && (
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="size-4">
+          <path d="M12 2c1 5-4 7-4 11-1-1-2-3-2-4-4 5-2 13 6 13s11-10 4-16c0 2 0 3-1 4 0-3-1-6-3-8Z" />
+        </svg>
+      )}
+      {days > 0 ? `${days} ${days === 1 ? "day" : "days"}` : "No streak"}
+    </span>
+  );
+}
+
 const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser, currentUserId }) => {
   const [tab, setTab] = useState("level");
   const [leaderboard, setLeaderboard] = useState([]);
@@ -13,6 +26,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
   const [loadError, setLoadError] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
+  const [loadedAt, setLoadedAt] = useState(0);
   const [standing, setStanding] = useState(null);
   const listTopRef = useRef(null);
   const search = searchQuery.trim();
@@ -41,6 +55,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
         if (!response.ok) throw new Error("Could not load leaderboard.");
         const result = await response.json();
         if (request.signal.aborted) return;
+        setLoadedAt(Date.now());
         setLeaderboard(result.leaderboard);
         setHasNextPage(result.hasNextPage);
         setStanding(result.standing);
@@ -67,10 +82,10 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
 
   const formatLastSeen = (dateStr) => {
     if (!dateStr) return "—";
-    const days = Math.floor((Date.now() - new Date(dateStr)) / 86400000);
-    if (days === 0) return "Hari ini";
-    if (days === 1) return "Kemarin";
-    return `${days} hari lalu`;
+    const days = Math.floor((loadedAt - new Date(dateStr)) / 86400000);
+    if (days <= 0) return "Today";
+    if (days === 1) return "Yesterday";
+    return `${days} days ago`;
   };
 
   const currentExp = currentUser?.exp || 0;
@@ -79,28 +94,28 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
 
   return (
     <div className="w-full flex-1 flex flex-col">
-      <div className="flex flex-1 bg-white">
+      <div className="flex flex-1">
         {/* ── SIDEBAR (DESKTOP) ── */}
-        <aside className="w-64 shrink-0 border-r border-gray-200 bg-gray-50 p-4 hidden sm:block">
+        <aside className="w-64 shrink-0 border-r border-line bg-board p-4 hidden sm:block">
           <div className="relative mb-6">
             <input
               type="text"
               placeholder="Search Username / UID..."
               value={searchQuery}
               onChange={(e) => changeSearch(e.target.value)}
-              className="w-full bg-white border-2 border-[#1e720f]/30 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f] transition-colors"
+              className="w-full bg-panel border-2 border-brand/30 rounded-sm px-3 py-2 text-sm text-copy placeholder-muted focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => changeSearch("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-700 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted hover:text-copy cursor-pointer"
               >
                 Clear
               </button>
             )}
           </div>
-          <p className="text-xs font-black text-gray-500 uppercase tracking-wide mb-2">
+          <p className="text-xs font-black text-muted uppercase tracking-wide mb-2">
             Leaderboard Type
           </p>
           <div className="space-y-1">
@@ -110,8 +125,8 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               onClick={() => changeTab("level")}
               className={`w-full text-left px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer transition-all ${
                 tab === "level"
-                  ? "bg-[#51b330]/10 text-[#1e720f] border-[#51b330]"
-                  : "text-gray-600 hover:bg-gray-100 border-transparent"
+                  ? "bg-action/10 text-brand border-highlight"
+                  : "text-muted hover:bg-sunken border-transparent"
               }`}
             >
               Top Level
@@ -121,8 +136,8 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               onClick={() => changeTab("streak")}
               className={`w-full text-left px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer transition-all ${
                 tab === "streak"
-                  ? "bg-[#51b330]/10 text-[#1e720f] border-[#51b330]"
-                  : "text-gray-600 hover:bg-gray-100 border-transparent"
+                  ? "bg-action/10 text-brand border-highlight"
+                  : "text-muted hover:bg-sunken border-transparent"
               }`}
             >
               Top Streak
@@ -138,7 +153,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               placeholder="Cari username / UID..."
               value={searchQuery}
               onChange={(e) => changeSearch(e.target.value)}
-              className="w-full bg-white border-2 border-[#1e720f]/30 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f] transition-colors"
+              className="w-full bg-panel border-2 border-brand/30 rounded-sm px-3 py-2 text-sm text-copy placeholder-muted focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand transition-colors"
             />
           </div>
 
@@ -149,8 +164,8 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               onClick={() => changeTab("level")}
               className={`flex-1 py-2 text-xs font-black rounded-md cursor-pointer transition-all ${
                 tab === "level"
-                  ? "bg-[#51b330] text-white"
-                  : "bg-gray-100 text-gray-600"
+                  ? "bg-action text-white"
+                  : "bg-sunken text-muted"
               }`}
             >
               Top Level
@@ -160,8 +175,8 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               onClick={() => changeTab("streak")}
               className={`flex-1 py-2 text-xs font-black rounded-md cursor-pointer transition-all ${
                 tab === "streak"
-                  ? "bg-[#51b330] text-white rounded-l-none border-l-0"
-                  : "bg-gray-100 text-gray-600"
+                  ? "bg-action text-white rounded-l-none border-l-0"
+                  : "bg-sunken text-muted"
               }`}
             >
               Top Streak
@@ -175,21 +190,21 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                 ref={listTopRef}
                 className="flex items-center gap-2 mb-5 pt-2"
               >
-                <h3 className="text-lg font-black text-gray-900">
+                <h3 className="text-lg font-black text-copy">
                   {tab === "level" ? "Top Level" : "Top Streak"}
                 </h3>
               </div>
 
               {loading ? (
-                <div className="py-16 text-center text-gray-400 text-sm animate-pulse">
+                <div className="py-16 text-center text-muted text-sm animate-pulse">
                   Loading...
                 </div>
               ) : loadError ? (
-                <div role="alert" className="py-16 text-center text-red-600 text-sm">
+                <div role="alert" className="py-16 text-center text-danger text-sm">
                   Could not load the leaderboard. Try opening it again.
                 </div>
               ) : leaderboard.length === 0 ? (
-                <div className="py-16 text-center text-gray-400 text-sm">
+                <div className="py-16 text-center text-muted text-sm">
                   {search
                     ? `Player "${search}" not found.`
                     : "No players found."}
@@ -200,41 +215,39 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                     <div
                       key={player.id || index}
                       onClick={() => onViewPlayer && onViewPlayer(player.id, player.player_rank, tab)}
-                      className={`flex items-center justify-between p-3 border rounded-lg hover:border-[#51b330] hover:bg-green-50/50 cursor-pointer transition-all ${
+                      className={`flex items-center justify-between p-3 border rounded-lg hover:border-highlight hover:bg-tint/50 cursor-pointer transition-all ${
                         player.id === currentUserId
-                          ? "bg-green-50/30 border-[#51b330]"
-                          : "bg-white border-gray-200"
+                          ? "bg-tint/30 border-highlight"
+                          : "bg-panel border-line"
                       }`}
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-2 pr-2 sm:gap-3">
                         <span
-                          className={`text-base font-bold w-8 text-center ${player.id === currentUserId ? "text-[#1e720f]" : "text-gray-700"}`}
+                          className={`text-base font-bold w-8 shrink-0 text-center ${player.id === currentUserId ? "text-brand" : "text-copy"}`}
                         >
-                          {getRankBadge(index)}
+                          {player.player_rank ? "#" + player.player_rank : getRankBadge(index)}
                         </span>
-                        <div>
-                          <p className="font-bold text-sm text-gray-900 flex items-center gap-2">
-                            {player.username}
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-copy flex items-center gap-2">
+                            <span className="truncate" title={player.username}>{player.username}</span>
                             {player.id === currentUserId && (
-                              <span className="text-[9px] bg-[#1e720f] text-white px-1.5 py-0.5 rounded-sm uppercase">
+                              <span className="text-[9px] bg-action text-white px-1.5 py-0.5 rounded-sm uppercase">
                                 You
                               </span>
                             )}
                           </p>
-                          <p className="text-[11px] text-gray-500">
+                          <p className="text-[11px] text-muted">
                             Last Seen · {formatLastSeen(player.last_login)}
                           </p>
                         </div>
                       </div>
-                      <div className="text-right">
+                      <div className="shrink-0 text-right text-xs">
                         {tab === "level" ? (
-                          <span className="text-xs font-black text-[#1e720f] bg-green-50 border border-green-200 px-2.5 py-1 rounded-md">
+                          <span className="text-xs font-black text-brand bg-tint border border-highlight/40 px-2.5 py-1 rounded-md">
                             Lv. {player.level || 1}
                           </span>
                         ) : (
-                          <span className="text-xs font-black text-orange-600 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-md">
-                            {player.max_streak || 0} Hari
-                          </span>
+                          <StreakBadge days={player.max_streak} />
                         )}
                       </div>
                     </div>
@@ -242,7 +255,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
 
                   {/* KONTROL PAGING */}
                   {!search && (
-                    <div className="flex items-center justify-center gap-4 pt-6 mt-4 border-t border-gray-100">
+                    <div className="flex items-center justify-center gap-4 pt-6 mt-4 border-t border-line">
                       <button
                         disabled={page === 1}
                         aria-label="Previous Page"
@@ -257,12 +270,12 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                             }
                           }, 100);
                         }}
-                        className="flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed p-3 rounded-lg transition-colors cursor-pointer"
+                        className="flex items-center justify-center text-copy bg-sunken hover:bg-edge disabled:opacity-30 disabled:cursor-not-allowed p-3 rounded-lg transition-colors cursor-pointer"
                       >
                         <LeftArrowIcon className="w-4 h-4" />
                       </button>
 
-                      <span className="text-sm font-bold text-gray-400 min-w-[3rem] text-center">
+                      <span className="text-sm font-bold text-muted min-w-[3rem] text-center">
                         {page}
                       </span>
 
@@ -280,7 +293,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                             }
                           }, 100);
                         }}
-                        className="flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed p-3 rounded-lg transition-colors cursor-pointer"
+                        className="flex items-center justify-center text-copy bg-sunken hover:bg-edge disabled:opacity-30 disabled:cursor-not-allowed p-3 rounded-lg transition-colors cursor-pointer"
                       >
                         <RightArrowIcon className="w-4 h-4" />
                       </button>
@@ -291,47 +304,43 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
             </div>
 
             {/* KOLOM KANAN: Kartu Statistik Pribadi */}
-            <div className="w-full lg:w-[350px] shrink-0 bg-white border border-gray-200 rounded-xl p-6 shadow-sm mt-[50px] lg:mt-[56px]">
-              <h3 className="text-sm font-black text-gray-800 mb-5 uppercase tracking-wider">
+            <div className="w-full lg:w-[350px] shrink-0 bg-panel border border-line rounded-xl p-6 shadow-sm mt-[50px] lg:mt-[56px]">
+              <h3 className="text-sm font-black text-copy mb-5 uppercase tracking-wider">
                 Your Standings
               </h3>
 
               <div className="flex items-center justify-between mb-6">
                 <div>
-                  <p className="text-xs text-gray-500 font-medium mb-1">
+                  <p className="text-xs text-muted font-medium mb-1">
                     Current Rank
                   </p>
-                  <p
-                    className={`text-4xl font-black ${tab === "level" ? "text-[#1e720f]" : "text-orange-600"}`}
-                  >
+                  <p className="text-4xl font-black text-brand">
                     {standing ? `#${standing.rank}` : loading ? "..." : "N/A"}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs text-gray-500 font-medium mb-1">
+                  <p className="text-xs text-muted font-medium mb-1">
                     {tab === "level" ? "Level" : "Best Streak"}
                   </p>
-                  <div
-                    className={`inline-flex items-center justify-center px-3 py-1 rounded-md text-sm font-black border ${
-                      tab === "level"
-                        ? "bg-[#e8f5e9] text-[#1e720f] border-[#c8e6c9]"
-                        : "bg-orange-50 text-orange-600 border-orange-200"
-                    }`}
-                  >
-                    {tab === "level"
-                      ? `Lv. ${currentUser?.level || 1}`
-                      : `${standing?.maxStreak || 0} Hari`}
+                  <div className="text-sm">
+                    {tab === "level" ? (
+                      <span className="inline-flex rounded-md border border-highlight/30 bg-tint px-3 py-1 font-black text-brand">
+                        Lv. {currentUser?.level || 1}
+                      </span>
+                    ) : standing ? (
+                      <StreakBadge days={standing.maxStreak} />
+                    ) : loading ? "..." : "N/A"}
                   </div>
                 </div>
               </div>
 
-              <div className="border-t border-gray-100 pt-5">
+              <div className="border-t border-line pt-5">
                 <div className="flex justify-between items-center text-sm mb-3">
-                  <span className="font-bold text-gray-700">
+                  <span className="font-bold text-copy">
                     {currentUser?.username || "Player"}
                   </span>
                   {tab === "level" && (
-                    <span className="text-[#51b330] font-black">
+                    <span className="text-brand font-black">
                       {currentExp} / 100 EXP
                     </span>
                   )}
@@ -339,14 +348,14 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
 
                 {tab === "level" && (
                   <>
-                    <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden mb-3">
+                    <div className="w-full bg-sunken h-2.5 rounded-full overflow-hidden mb-3">
                       <div
-                        className="bg-[#51b330] h-full rounded-full transition-all duration-1000 ease-out"
+                        className="bg-action h-full rounded-full transition-all duration-1000 ease-out"
                         style={{ width: `${progressPercent}%` }}
                       ></div>
                     </div>
-                    <p className="text-xs text-gray-500 text-center">
-                      <span className="font-bold text-gray-700">
+                    <p className="text-xs text-muted text-center">
+                      <span className="font-bold text-copy">
                         {expNeeded} EXP
                       </span>{" "}
                       needed to Level Up!

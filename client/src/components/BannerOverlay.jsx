@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import GemIcon from "../assets/icons/gem.svg?react";
 
 const HARD_PITY = 20;
@@ -12,6 +12,23 @@ function PullLabel() {
     </span>
   );
 }
+
+const PityBar = ({ pity, color }) => (
+  <div className="w-full max-w-xs mx-auto mb-4">
+    <div className="flex justify-between text-[10px] text-muted mb-1 font-bold">
+      <span>PITY</span>
+      <span>
+        {pity} / {HARD_PITY}
+      </span>
+    </div>
+    <div className="w-full h-2 bg-edge rounded-full overflow-hidden">
+      <div
+        className={`h-full ${color} transition-all duration-500`}
+        style={{ width: `${Math.min((pity / HARD_PITY) * 100, 100)}%` }}
+      />
+    </div>
+  </div>
+);
 
 function BannerOverlay({
   isOpen,
@@ -76,40 +93,23 @@ function BannerOverlay({
     });
   };
 
-  const PityBar = ({ pity, color }) => (
-    <div className="w-full max-w-xs mx-auto mb-4">
-      <div className="flex justify-between text-[10px] text-gray-500 mb-1 font-bold">
-        <span>PITY</span>
-        <span>
-          {pity} / {HARD_PITY}
-        </span>
-      </div>
-      <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-        <div
-          className={`h-full ${color} transition-all duration-500`}
-          style={{ width: `${Math.min((pity / HARD_PITY) * 100, 100)}%` }}
-        />
-      </div>
-    </div>
-  );
-
   return (
     <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="bg-white border border-gray-200 w-full max-w-2xl rounded-lg text-gray-900 shadow-2xl relative flex flex-col max-h-[90vh] sm:max-h-[85vh] overflow-hidden"
+        className="bg-panel border border-line w-full max-w-2xl rounded-lg text-copy shadow-2xl relative flex flex-col max-h-[90vh] sm:max-h-[85vh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex justify-between items-center border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 shrink-0">
+        <div className="flex justify-between items-center border-b border-line px-4 sm:px-6 py-3 sm:py-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="min-w-0">
-              <h2 className="text-lg sm:text-xl font-black text-[#1e720f] tracking-wide truncate">
+              <h2 className="text-lg sm:text-xl font-black text-brand tracking-wide truncate">
                 GACHA BANNERS
               </h2>
-              <p className="text-[10px] sm:text-xs text-gray-500 hidden sm:block">
+              <p className="text-[10px] sm:text-xs text-muted hidden sm:block">
                 Choose your banner and pull for cosmetic items!
               </p>
             </div>
@@ -117,7 +117,7 @@ function BannerOverlay({
           <button
             type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 font-bold text-xl p-2 rounded-lg hover:bg-gray-100 shrink-0"
+            className="text-muted hover:text-copy font-bold text-xl p-2 rounded-lg hover:bg-sunken shrink-0"
           >
             ✕
           </button>
@@ -126,14 +126,14 @@ function BannerOverlay({
         {/* Body: Tab (kiri di desktop / atas di mobile) + Preview */}
         <div className="flex flex-col sm:flex-row flex-1 overflow-hidden">
           {/* Tab Bar — horizontal di mobile, sidebar vertikal di desktop */}
-          <div className="w-full sm:w-32 md:w-36 shrink-0 bg-gray-50 border-b sm:border-b-0 sm:border-r border-gray-200 flex flex-row sm:flex-col p-2 gap-2">
+          <div className="w-full sm:w-32 md:w-36 shrink-0 bg-board border-b sm:border-b-0 sm:border-r border-line flex flex-row sm:flex-col p-2 gap-2">
             <button
               type="button"
               onClick={() => setActiveBanner("standard")}
               className={`flex-1 sm:flex-none flex flex-row sm:flex-col items-center justify-center gap-1 py-2.5 sm:py-4 px-2 text-xs font-black rounded-md transition-all ${
                 activeBanner === "standard"
-                  ? "bg-[#51b330] text-white shadow-md"
-                  : "text-gray-500 hover:text-gray-900 hover:bg-white"
+                  ? "bg-action text-white shadow-md"
+                  : "text-muted hover:text-copy hover:bg-panel"
               }`}
             >
               STANDARD
@@ -149,8 +149,8 @@ function BannerOverlay({
                 activeBanner === "limited"
                   ? "bg-amber-400 text-black shadow-md"
                   : bannerStatus.isActive
-                    ? "text-gray-500 hover:text-gray-900 hover:bg-white"
-                    : "text-gray-300 cursor-not-allowed opacity-60"
+                    ? "text-muted hover:text-copy hover:bg-panel"
+                    : "text-muted cursor-not-allowed opacity-60"
               }`}
             >
               LIMITED
@@ -170,18 +170,18 @@ function BannerOverlay({
           {/* Preview Banner */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-center">
             {activeBanner === "standard" ? (
-              <div className="bg-gradient-to-br from-green-50 via-white to-white p-5 sm:p-8 rounded-md border border-[#51b330]/30 text-center shadow-sm">
-                <span className="inline-block px-3 py-1 bg-[#51b330]/10 border border-[#51b330]/30 text-[#1e720f] text-[10px] font-black rounded-full mb-3">
+              <div className="bg-gradient-to-br from-tint via-panel to-panel p-5 sm:p-8 rounded-md border border-highlight/30 text-center shadow-sm">
+                <span className="inline-block px-3 py-1 bg-action/10 border border-highlight/30 text-brand text-[10px] font-black rounded-full mb-3">
                   PERMANENT POOL
                 </span>
-                <h3 className="text-2xl sm:text-3xl font-black text-[#1e720f] mb-2">
+                <h3 className="text-2xl sm:text-3xl font-black text-brand mb-2">
                   STANDARD BANNER
                 </h3>
-                <p className="text-xs text-gray-600 mb-5 max-w-sm mx-auto">
+                <p className="text-xs text-muted mb-5 max-w-sm mx-auto">
                   Echoes That Remain!
                 </p>
                 {bannerStatus.nextBanner && (
-                  <p className="mb-4 text-xs font-bold text-amber-700">
+                  <p className="mb-4 text-xs font-bold text-price">
                     Upcoming limited banner: {bannerStatus.nextBanner.name}
                     {" "}?{" "}
                     <time dateTime={bannerStatus.nextBanner.startDate}>
@@ -190,19 +190,19 @@ function BannerOverlay({
                   </p>
                 )}
 
-                <PityBar pity={standardPity} color="bg-[#51b330]" />
+                <PityBar pity={standardPity} color="bg-action" />
 
                 <button
                   type="button"
                   onClick={handlePull}
                   disabled={isRolling}
-                  className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-[#51b330] text-white rounded-xl hover:bg-[#409228] transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(81,179,48,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-action text-white rounded-xl hover:bg-action-hover transition-all transform hover:scale-105 shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <PullLabel />
                 </button>
               </div>
             ) : (
-              <div className="bg-gradient-to-br from-amber-50 via-white to-white p-5 sm:p-8 rounded-md border border-amber-300 text-center shadow-sm relative">
+              <div className="bg-gradient-to-br from-amber-400/10 via-panel to-panel p-5 sm:p-8 rounded-md border border-amber-300 text-center shadow-sm relative">
                 {/* MINI COUNTDOWN / ENDED BADGE */}
                 {!loadingStatus && bannerStatus.isActive && (
                   <span className="absolute top-2 right-2 sm:top-3 sm:right-3 px-2 py-1 bg-amber-100 border border-amber-300 text-amber-700 text-[9px] font-black rounded-full whitespace-nowrap">
@@ -210,18 +210,18 @@ function BannerOverlay({
                   </span>
                 )}
                 {!loadingStatus && !bannerStatus.isActive && (
-                  <span className="absolute top-2 right-2 sm:top-3 sm:right-3 px-2 py-1 bg-red-50 border border-red-300 text-red-600 text-[9px] font-black rounded-full whitespace-nowrap">
+                  <span className="absolute top-2 right-2 sm:top-3 sm:right-3 px-2 py-1 bg-red-50 border border-red-300 text-red-700 text-[9px] font-black rounded-full whitespace-nowrap">
                     BANNER ENDED
                   </span>
                 )}
 
-                <span className="inline-block px-3 py-1 bg-amber-400/10 border border-amber-400/40 text-amber-600 text-[10px] font-black rounded-full mb-3">
+                <span className="inline-block px-3 py-1 bg-amber-400/10 border border-amber-400/40 text-price text-[10px] font-black rounded-full mb-3">
                   {featuredItemName ? "RATE UP " + featuredItemName : "RATE UP"}
                 </span>
-                <h3 className="text-2xl sm:text-3xl font-black text-amber-600 mb-2">
+                <h3 className="text-2xl sm:text-3xl font-black text-price mb-2">
                   LIMITED BANNER
                 </h3>
-                <p className="text-xs text-gray-600 mb-5 max-w-sm mx-auto">
+                <p className="text-xs text-muted mb-5 max-w-sm mx-auto">
                   Fractured Reality!
                 </p>
 

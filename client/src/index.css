@@ -1,4 +1,16 @@
 @import "tailwindcss";
+@import "./gameThemes.css";
+
+/* Lock the page only for the lifetime of an open player card. */
+html:has(.player-dialog[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+  scrollbar-gutter: stable;
+}
+
+.player-dialog {
+  scrollbar-width: thin;
+}
 
 /* ==========================================================================
    MOBILE & PWA GAME OPTIMIZATION

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useEffectEvent, useRef, useCallback } from "react";
+import { useState, useEffect, useEffectEvent, useRef, useCallback } from "react";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -18,6 +18,8 @@ import RegisterPage from "./pages/RegisterPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import { getAchievements } from "./components/achievements";
+import { Portrait } from "./components/ProfileArt";
+import { ITEM_NAME_MAP, profileExtras, equipmentSlot } from "./components/itemNames";
 import ShowcaseModal from "./components/ShowcaseModal";
 import NotificationOverlay from "./components/NotificationOverlay";
 import LoadingScreen from "./components/LoadingScreen"
@@ -69,17 +71,6 @@ const API_URL =
   import.meta.env.VITE_API_URL ||
   (window.location.hostname === "localhost" ? "http://localhost:5000" : ""); 
 
-const ITEM_NAME_MAP = {
-  r_blue: "Cyan Border",
-  r_pink: "Pink Text Font",
-  sr_dark: "Obsidian Dark Theme",
-  sr_gold: "Golden Name Tag",
-  ssr_matrix: "Animated Cyberpunk Matrix",
-  ssr_starforge: "Starforge Celestial Theme",
-  ssr_notepad: "Notepad Theme",
-  shop_aurora: "Aurora Dream Theme",
-  shop_crown: "Diamond Crown Tag",
-};
 
 const POOL_ITEMS = [
   // Standard pool items
@@ -124,18 +115,6 @@ function App() {
     [addNotification],
   );
 
-  const showLevelUp = useCallback(
-    (level) => {
-      return addNotification(
-        "Level Up!",
-        `You reached level ${level}!`,
-        "levelup",
-        3000,
-      );
-    },
-    [addNotification],
-  );
-
   const [userData, setUserData] = useState({
     username: "",
     gems: 0,
@@ -147,7 +126,7 @@ function App() {
   const [gachaPreviewItems, setGachaPreviewItems] = useState(POOL_ITEMS);
   const [gachaResult, setGachaResult] = useState(null);
   const [newHabitName, setNewHabitName] = useState("");
-  const [selectedRarityFilter, setSelectedRarityFilter] = useState("ALL");
+  const [equipping, setEquipping] = useState(false);
   const isRolling = gachaPhase !== null && gachaPhase !== "result";
   const [showItemIndex, setShowItemIndex] = useState(false);
   const [session, setSession] = useState(null);
@@ -173,7 +152,8 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef(null);
-  const [dataLoading, setDataLoading] = useState(true);
+  const [loadedAccount, setLoadedAccount] = useState(null);
+  const [failedAccount, setFailedAccount] = useState(null);
 
   
   
@@ -262,6 +242,8 @@ function App() {
         leaderboardRank: user.leaderboardRank,
         achievements: user.achievements,
         equipped_badge: user.equipped_badge,
+        badge_two: user.badge_two,
+        badge_three: user.badge_three,
         refreshProfile: false,
       } : current);
     }).catch(error => {
@@ -269,6 +251,17 @@ function App() {
     });
     return () => request.abort();
   }, [profileView, userData, loadDashboard]);
+
+  const saveProfile = async (changes) => {
+    const response = await authFetch(API_URL + "/api/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.profile) throw new Error(data?.error || "Could not save your profile.");
+    setUserData(previous => previous.id === userData.id ? { ...previous, ...data } : previous);
+  };
 
   const updateAchievement = async (id, action) => {
     const response = await authFetch(`${API_URL}/api/achievements/${encodeURIComponent(id)}/${action}`, { method: "POST" });
@@ -281,7 +274,7 @@ function App() {
     }
     setUserData(prev => {
       if (prev.id !== userData.id) return prev;
-      if (action !== "claim") return { ...prev, equipped_badge: data.equipped_badge };
+      if (action !== "claim") return { ...prev, equipped_badge: data.equipped_badge, badge_two: data.badge_two, badge_three: data.badge_three };
       return {
         ...prev,
         gems: data.gems,
@@ -309,6 +302,8 @@ function App() {
         announceDashboardUnlocks(user.newAchievements);
         setUserData(user);
         setHabits(habits);
+        setLoadedAccount(accountId);
+        setFailedAccount(null);
         if (initialized) setActivityTrigger((previous) => previous + 1);
         initialized = true;
 
@@ -318,14 +313,12 @@ function App() {
         }
       } catch (error) {
         if (request.signal.aborted) return;
+        if (!initialized) setFailedAccount(accountId);
         console.error("Dashboard refresh error:", error);
         timer = setTimeout(refresh, 60000);
-      } finally {
-        if (!request.signal.aborted) setDataLoading(false);
       }
     };
 
-    setDataLoading(true);
     refresh();
     return () => {
       request.abort();
@@ -479,6 +472,7 @@ function App() {
       const { pulledItem, user, bannerResult, isPityReward, isDuplicate, shardsEarned } = data;
       const result = {
         ...pulledItem,
+        profileUnlocks: profileExtras(userData.profileOptions, pulledItem.id),
         newAchievements: user.newAchievements,
         name: ITEM_NAME_MAP[pulledItem.id] || pulledItem.name || pulledItem.id,
         bannerResult,
@@ -578,153 +572,30 @@ function App() {
       });
   };
 
-  const THEME_ITEMS = [
-    "sr_dark",
-    "ssr_matrix",
-    "shop_aurora",
-    "ssr_starforge",
-    "ssr_notepad",
-  ];
-  const FONT_ITEMS = ["r_pink", "sr_gold", "shop_crown"];
-
-  const equipItem = (itemId) => {
-    setUserData((prev) => {
-      const isTheme = THEME_ITEMS.includes(itemId);
-      const isBorder = itemId === "r_blue";
-      const isFont = FONT_ITEMS.includes(itemId);
-      return {
-        ...prev,
-        equipped_theme: isTheme ? itemId : prev.equipped_theme,
-        equipped_border: isBorder ? itemId : prev.equipped_border,
-        equipped_font: isFont ? itemId : prev.equipped_font,
-      };
-    });
-
-    authFetch(`${API_URL}/api/gacha/equip`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemId }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) {
-          alert(data.error);
-          setUserData((prev) => ({ ...prev }));
-        }
-      })
-      .catch((err) => console.error("Error equipping:", err));
+  const changeEquipment = async (itemId, remove) => {
+    if (equipping) return;
+    const slot = equipmentSlot(itemId);
+    const before = userData[slot];
+    const selected = remove ? null : itemId;
+    setEquipping(true);
+    setUserData(prev => ({ ...prev, [slot]: selected }));
+    try {
+      const response = await authFetch(`${API_URL}/api/gacha/${remove ? "unequip" : "equip"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.user?.[slot] !== selected) throw new Error("Equipment change failed");
+      setUserData(prev => prev.id === userData.id ? { ...prev, [slot]: selected } : prev);
+    } catch {
+      setUserData(prev => prev.id === userData.id ? { ...prev, [slot]: before } : prev);
+      showWarning("Inventory", "Could not save equipment. Please try again.");
+    } finally {
+      setEquipping(false);
+    }
   };
 
-  const unequipItem = (itemId) => {
-    setUserData((prev) => {
-      const isTheme = THEME_ITEMS.includes(itemId);
-      const isBorder = itemId === "r_blue";
-      const isFont = FONT_ITEMS.includes(itemId);
-      return {
-        ...prev,
-        equipped_theme: isTheme ? null : prev.equipped_theme,
-        equipped_border: isBorder ? null : prev.equipped_border,
-        equipped_font: isFont ? null : prev.equipped_font,
-      };
-    });
-
-    authFetch(`${API_URL}/api/gacha/unequip`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemId }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) alert(data.error);
-      })
-      .catch((err) => console.error("Error unequipping:", err));
-  };
-
-  const handleQuestSuccess = () => {
-    setActivityTrigger((prev) => prev + 1);
-  };
-
-  // ── THEME DETECTION ──────────────────────────────────────────────────────
-  const isDarkMode = userData?.equipped_theme === "sr_dark";
-  const isMatrixMode = userData?.equipped_theme === "ssr_matrix";
-  const isAuroraMode = userData?.equipped_theme === "shop_aurora";
-  const isStarforgeMode = userData?.equipped_theme === "ssr_starforge";
-  const isNotepadMode = userData?.equipped_theme === "ssr_notepad";
-
-  // ── STYLING ──────────────────────────────────────────────────────────────
-  const appBackground = isMatrixMode
-    ? "bg-black text-green-400 border-2 border-green-500 min-h-screen font-mono shadow-[0_0_30px_rgba(34,197,94,0.2)]"
-    : isAuroraMode
-      ? "bg-gradient-to-b from-slate-950 via-indigo-950 to-slate-950 text-slate-100 min-h-screen font-sans"
-      : isStarforgeMode
-        ? "bg-gradient-to-b from-slate-950 via-amber-950/50 to-slate-950 text-amber-50 min-h-screen font-sans"
-        : isNotepadMode
-          ? "bg-amber-50 text-stone-800 min-h-screen font-sans"
-          : isDarkMode
-            ? "bg-slate-900 text-slate-100 min-h-screen font-sans"
-            : "bg-white text-gray-900 min-h-[120vh] font-sans";
-
-  const userCardBorder =
-    userData.equipped_border === "r_blue"
-      ? "border-4 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.5)]"
-      : "border border-transparent";
-
-  const nameTagStyle =
-    userData?.equipped_font === "shop_crown"
-      ? "text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-300 to-yellow-300 font-black tracking-widest drop-shadow-[0_2px_10px_rgba(217,70,239,0.6)] animate-pulse"
-      : userData?.equipped_font === "sr_gold"
-        ? "text-yellow-400 font-extrabold tracking-widest drop-shadow-[0_2px_8px_rgba(234,179,8,0.6)] animate-bounce"
-        : userData?.equipped_font === "r_pink"
-          ? "text-pink-400 font-serif italic font-bold tracking-wide"
-          : "text-white font-bold";
-
-  const questCardStyle = (isCompleted) => {
-    if (isMatrixMode) {
-      return isCompleted
-        ? "bg-black border-2 border-green-400 text-green-300 shadow-[0_0_15px_rgba(34,197,94,0.4)] font-mono"
-        : "bg-black border border-green-600/50 text-green-500 hover:border-green-400 shadow-[0_0_5px_rgba(34,197,94,0.1)] font-mono";
-    }
-
-    if (isAuroraMode) {
-      return isCompleted
-        ? "bg-purple-950/40 border border-fuchsia-500/40 text-fuchsia-300 shadow-[0_0_12px_rgba(217,70,239,0.2)]"
-        : "bg-indigo-900/50 border border-purple-500/30 text-slate-100 hover:border-fuchsia-400/50 shadow-sm";
-    }
-
-    if (isStarforgeMode) {
-      return isCompleted
-        ? "bg-amber-950/30 border border-yellow-500/40 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.2)]"
-        : "bg-slate-900/60 border border-amber-600/30 text-amber-50 hover:border-yellow-400/50 shadow-sm";
-    }
-
-    if (isNotepadMode) {
-      return isCompleted
-        ? "bg-orange-50 border border-orange-200 text-orange-800"
-        : "bg-white border border-stone-200 text-stone-800 hover:shadow-md transition-shadow";
-    }
-
-    if (isDarkMode) {
-      return isCompleted
-        ? "bg-emerald-950/40 border border-emerald-500/40 text-emerald-400 shadow-inner"
-        : "bg-slate-800 border border-slate-700 text-slate-100 hover:border-slate-600 shadow-sm";
-    }
-
-    return isCompleted
-      ? "bg-gray-50 border border-gray-300 text-gray-400"
-      : "bg-white border border-gray-300 text-gray-900 hover:border-gray-500 transition-colors";
-  };
-
-  const questTitleStyle = (isCompleted) => {
-    if (isCompleted) return "line-through opacity-60 font-medium";
-    if (isMatrixMode) return "text-green-400 font-bold";
-    if (isAuroraMode) return "text-fuchsia-100 font-bold";
-    if (isStarforgeMode) return "text-amber-100 font-bold";
-    if (isNotepadMode) return "text-stone-900 font-bold";
-    if (isDarkMode) return "text-slate-100 font-bold";
-    return "text-gray-900 font-bold";
-  };
-
-  // ── AUTH GUARD ────────────────────────────────────────────────────────────
   if (authLoading) return <LoadingScreen />;
 
   if (authPage === "reset-password") {
@@ -765,7 +636,18 @@ function App() {
     );
   }
 
-  if (dataLoading) return <LoadingScreen />;
+  if (accountId && failedAccount === accountId) {
+    return (
+      <main className="grid min-h-screen place-content-center gap-4 bg-white p-6 text-center text-gray-800">
+        <p role="alert">Could not load your dashboard. Retrying automatically.</p>
+        <button type="button" onClick={() => window.location.reload()}
+          className="cursor-pointer rounded bg-[#1e720f] px-4 py-2 font-bold text-white">
+          Retry now
+        </button>
+      </main>
+    );
+  }
+  if (!accountId || loadedAccount !== accountId) return <LoadingScreen />;
 
   const closeGachaOverlay = () => {
     announceAchievements(gachaResult?.newAchievements);
@@ -803,31 +685,18 @@ function App() {
 
 
   return (
-    <div className="w-full min-h-screen bg-white flex flex-col justify-between">
-      {/* 🌌 AREA UTAMA: Warna Tema (appBackground) Full Lebar Kiri-Kanan */}
-      <div
-        className={`w-full flex-1 flex flex-col ${appBackground} relative overflow-x-hidden`}
-      >
-        {/* 🌌 Aurora Glow Blobs */}
-        {isAuroraMode && (
-          <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-            <div className="absolute top-[-8%] left-[-10%] w-72 h-72 bg-fuchsia-500/20 rounded-full blur-3xl" />
-            <div className="absolute top-[15%] right-[-12%] w-80 h-80 bg-cyan-400/15 rounded-full blur-3xl" />
-            <div className="absolute bottom-[-10%] left-[15%] w-96 h-96 bg-purple-500/20 rounded-full blur-3xl" />
-          </div>
-        )}
-
-        {/* Starforge Glow Blobs */}
-        {isStarforgeMode && (
-          <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-            <div className="absolute top-[-8%] right-[-10%] w-72 h-72 bg-amber-400/20 rounded-full blur-3xl" />
-            <div className="absolute top-[20%] left-[-12%] w-80 h-80 bg-yellow-300/10 rounded-full blur-3xl" />
-            <div className="absolute bottom-[-10%] right-[10%] w-96 h-96 bg-orange-400/15 rounded-full blur-3xl" />
-          </div>
-        )}
-
-        {/*  TOP NAVIGATION HEADER - FULL WIDTH */}
-        <header className="w-full bg-[#1e720f]/80 shadow-xl relative z-30">
+    <div className="game-shell min-h-screen w-full flex flex-col" data-game-theme={userData.equipped_theme || "default"}>
+      {userData.equipped_theme === "ssr_matrix" && (
+        <div aria-hidden="true" className="code-rain">
+          {Array.from({ length: 32 }, (_, index) => (
+            <span key={index} style={{ animationDuration: (9 + index % 7) + "s", animationDelay: -(index * 3.71) + "s" }}>
+              {index % 2 ? "01001+0110/1011001" : "11010010:001.010"}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="relative flex min-h-svh w-full flex-1 flex-col overflow-x-clip">
+        <header className="game-nav w-full bg-nav shadow-xl relative z-30">
           <div className="max-w-8xl mx-auto px-4 sm:px-6 flex items-stretch justify-between gap-4 flex-wrap sm:flex-nowrap">
             {/* SISI KIRI: Hamburger (mobile) + Title + Tabs (desktop) */}
             <div className="flex items-stretch gap-4 min-w-0">
@@ -835,32 +704,32 @@ function App() {
               <button
                 type="button"
                 onClick={() => setMobileNavOpen((prev) => !prev)}
-                className="flex md:hidden items-center justify-center shrink-0 text-white hover:text-gray-300 transition-colors cursor-pointer px-1"
+                className="flex lg:hidden items-center justify-center shrink-0 text-white hover:text-muted transition-colors cursor-pointer px-1"
                 aria-label="Toggle menu"
               >
                 <HamburgerIcon className="w-6 h-6" />
               </button>
 
               {/* Title — disembunyikan di mobile */}
-              <div className="hidden md:flex items-center py-3 shrink-0">
+              <div className="hidden lg:flex items-center py-3 shrink-0">
                 <h1 className="text-lg font-black text-white tracking-wider cursor-pointer select-none">
                   Gambit
                 </h1>
               </div>
 
               {/* Tabs — hanya muncul di desktop */}
-              <nav className="hidden md:flex items-stretch gap-1 shrink-0">
+              <nav className="hidden lg:flex items-stretch gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setActiveTab("quests")}
                   className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "quests" ? "" : "hover:bg-[#51b330]"
+                    activeTab === "quests" ? "" : "hover:bg-white/15"
                   }`}
                 >
                   Quests
                   <span
                     className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "quests" ? "bg-[#7ad950]" : "bg-transparent"
+                      activeTab === "quests" ? "bg-highlight" : "bg-transparent"
                     }`}
                   />
                 </button>
@@ -869,14 +738,14 @@ function App() {
                   type="button"
                   onClick={() => setActiveTab("heatmap")}
                   className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "heatmap" ? "" : "hover:bg-[#51b330]"
+                    activeTab === "heatmap" ? "" : "hover:bg-white/15"
                   }`}
                 >
                   Activity
                   <span
                     className={`absolute left-0 right-0 bottom-0 h-[4px] ${
                       activeTab === "heatmap"
-                        ? "bg-[#7ad950]"
+                        ? "bg-highlight"
                         : "bg-transparent"
                     }`}
                   />
@@ -886,14 +755,14 @@ function App() {
                   type="button"
                   onClick={() => setActiveTab("leaderboard")}
                   className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "leaderboard" ? "" : "hover:bg-[#51b330]"
+                    activeTab === "leaderboard" ? "" : "hover:bg-white/15"
                   }`}
                 >
                   Leaderboard
                   <span
                     className={`absolute left-0 right-0 bottom-0 h-[4px] ${
                       activeTab === "leaderboard"
-                        ? "bg-[#7ad950]"
+                        ? "bg-highlight"
                         : "bg-transparent"
                     }`}
                   />
@@ -903,14 +772,14 @@ function App() {
                   type="button"
                   onClick={() => setActiveTab("inventory")}
                   className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "inventory" ? "" : "hover:bg-[#51b330]"
+                    activeTab === "inventory" ? "" : "hover:bg-white/15"
                   }`}
                 >
                   Inventory
                   <span
                     className={`absolute left-0 right-0 bottom-0 h-[4px] ${
                       activeTab === "inventory"
-                        ? "bg-[#7ad950]"
+                        ? "bg-highlight"
                         : "bg-transparent"
                     }`}
                   />
@@ -920,13 +789,13 @@ function App() {
                   type="button"
                   onClick={() => setActiveTab("shop")}
                   className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "shop" ? "" : "hover:bg-[#51b330]"
+                    activeTab === "shop" ? "" : "hover:bg-white/15"
                   }`}
                 >
                   Shops
                   <span
                     className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "shop" ? "bg-[#7ad950]" : "bg-transparent"
+                      activeTab === "shop" ? "bg-highlight" : "bg-transparent"
                     }`}
                   />
                 </button>
@@ -936,14 +805,14 @@ function App() {
             {/* SISI KANAN: Gems/Shards (desktop only), Gacha, Menu, Profile */}
             <div className="flex items-center gap-3 sm:gap-6 shrink-0 py-3">
               {/* Currency — disembunyikan di mobile, dipindah ke panel */}
-              <div className="hidden md:flex items-center gap-1.5">
+              <div className="hidden lg:flex items-center gap-1.5">
                 <ShardIcon className="w-5 h-5 text-yellow-400" />
                 <span className="text-md font-bold text-white">
                   {userData?.shards || 0}
                 </span>
               </div>
 
-              <div className="hidden md:flex items-center gap-1.5 px-2 py-1.5">
+              <div className="hidden lg:flex items-center gap-1.5 px-2 py-1.5">
                 <GemIcon className="w-5 h-5 text-yellow-400" />
                 <span className="text-md font-bold text-white">
                   {userData?.gems || 0}
@@ -957,7 +826,7 @@ function App() {
                 className="flex items-center justify-center transition-all active:scale-95 cursor-pointer text-sm"
                 title="Gacha Banner"
               >
-                <GachaIcon className="w-6 h-6 sm:w-7 sm:h-7 text-white hover:text-gray-300 transition-colors" />
+                <GachaIcon className="w-6 h-6 sm:w-7 sm:h-7 text-white hover:text-muted transition-colors" />
               </button>
 
               {/* Grup Dropdown Menu + Profile */}
@@ -973,26 +842,26 @@ function App() {
                     aria-label="Menu"
                   >
                     <Dropdown
-                      className={`w-3 h-3 shrink-0 text-white hover:text-gray-300 transition-transform ${
+                      className={`w-3 h-3 shrink-0 text-white hover:text-muted transition-transform ${
                         menuOpen ? "rotate-180" : ""
                       }`}
                     />
                     <h2
-                      className={`font-black text-lg truncate leading-none ${nameTagStyle}`}
+                      data-font={userData.equipped_font} className="player-name max-w-32 truncate text-lg font-black leading-tight text-white"
                     >
                       {userData?.username || "Player"}
                     </h2>
                   </button>
 
                   {menuOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-gray-200 shadow-xl overflow-hidden z-10 animate-fade-in">
+                    <div className="absolute right-0 top-full mt-1.5 w-44 bg-panel border border-line shadow-xl overflow-hidden z-10 animate-fade-in">
                       <button
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
                           setProfileView("achievements");
                         }}
-                        className="w-full cursor-pointer px-4 py-2.5 text-left text-sm font-bold text-[#1e720f] hover:bg-green-50"
+                        className="w-full cursor-pointer px-4 py-2.5 text-left text-sm font-bold text-brand hover:bg-tint"
                       >
                         Achievements
                       </button>
@@ -1001,7 +870,7 @@ function App() {
                         onClick={() => {
                           setMenuOpen(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#7ad950]/20 transition-colors flex items-center gap-2 cursor-pointer"
+                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-muted hover:bg-highlight/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
                         Settings
                       </button>
@@ -1011,12 +880,12 @@ function App() {
                         onClick={() => {
                           setMenuOpen(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#7ad950]/20 transition-colors flex items-center gap-2 cursor-pointer"
+                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-muted hover:bg-highlight/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
                         Help
                       </button>
 
-                      <div className="border-t border-gray-200" />
+                      <div className="border-t border-line" />
 
                       <button
                         type="button"
@@ -1024,7 +893,7 @@ function App() {
                           setMenuOpen(false);
                           supabase.auth.signOut();
                         }}
-                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#7ad950]/20 transition-colors flex items-center gap-2 cursor-pointer"
+                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-muted hover:bg-highlight/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
                         Logout
                       </button>
@@ -1038,18 +907,15 @@ function App() {
                   title="Player card" aria-label="Open player card"
                   className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
                 >
-                  <div className="w-9 h-9 rounded-md bg-gradient-to-br from-purple-500 to-indigo-600 border border-purple-400/60 flex flex-col items-center justify-center shrink-0 shadow-[0_0_8px_rgba(168,85,247,0.4)]">
-                    <span className="text-[6px] font-bold text-purple-200 uppercase leading-none">
-                      Lv
-                    </span>
-                    <span className="font-black text-[11px] text-white leading-none">
-                      {userData?.level || 1}
-                    </span>
+                  <div data-frame={userData.equipped_border} className="profile-frame grid size-9 place-items-center rounded-sm text-sm font-black">
+                    {userData.profile?.avatar
+                      ? <Portrait avatar={userData.profile.avatar} username={userData.username} />
+                      : <span className="text-[10px]">Lv. {userData.level || 1}</span>}
                   </div>
                   {/* Mini EXP bar */}
                   <div className="w-9 h-1 bg-white/20 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#7ad950] transition-all duration-500"
+                      className="h-full bg-highlight transition-all duration-500"
                       style={{
                         width: `${Math.min(((userData?.exp || 0) / 100) * 100, 100)}%`,
                       }}
@@ -1062,14 +928,14 @@ function App() {
 
           {/* MOBILE NAV PANEL — selalu di-render, animasi buka/tutup lewat grid-rows */}
           <div
-            className={`md:hidden grid transition-all duration-300 ease-in-out ${
+            className={`lg:hidden grid transition-all duration-300 ease-in-out ${
               mobileNavOpen
                 ? "grid-rows-[1fr] opacity-100"
                 : "grid-rows-[0fr] opacity-0"
             }`}
           >
             <div className="overflow-hidden">
-              <div className="bg-[#1e720f] border-t border-white/10">
+              <div className="bg-nav border-t border-white/10">
                 <div className="px-4 py-3.5 flex items-center justify-center gap-6 bg-black/20 border-b border-white/10">
                   <div className="flex items-center gap-1.5">
                     <ShardIcon className="w-5 h-5 text-yellow-400" />
@@ -1102,8 +968,8 @@ function App() {
                       }}
                       className={`text-left px-4 py-3 text-sm font-bold transition-colors cursor-pointer ${
                         activeTab === tab.key
-                          ? "border-[#7ad950] bg-[#51b330]/40 text-white"
-                          : "border-transparent text-white/80 hover:bg-[#51b330]/30"
+                          ? "border-highlight bg-white/20 text-white"
+                          : "border-transparent text-white/80 hover:bg-white/10"
                       }`}
                     >
                       {tab.label}
@@ -1125,17 +991,7 @@ function App() {
                 addHabit={addHabit}
                 completeHabit={completeHabit}
                 deleteHabit={deleteHabit}
-                isMatrixMode={isMatrixMode}
-                isDarkMode={isDarkMode}
-                isAuroraMode={isAuroraMode}
-                isStarforgeMode={isStarforgeMode}
-                isNotepadMode={isNotepadMode}
                 onReorderHabits={handleReorderHabits}
-                theme={isDarkMode ? "obsidian" : "default"}
-
-                // ATAU jika value dari userData.equipped_theme sudah persis sama
-                // dengan key di THEMES (misal: "default", "obsidian"), gunakan ini:
-                // theme={userData?.equipped_theme || "default"}
               />
             )}
 
@@ -1151,16 +1007,9 @@ function App() {
             {activeTab === "inventory" && (
               <Inventory
                 userData={userData}
-                selectedRarityFilter={selectedRarityFilter}
-                setSelectedRarityFilter={setSelectedRarityFilter}
-                equipItem={equipItem}
-                unequipItem={unequipItem}
+                changeEquipment={changeEquipment}
+                equipping={equipping}
                 setShowItemIndex={setShowItemIndex}
-                isAuroraMode={isAuroraMode}
-                isMatrixMode={isMatrixMode}
-                isStarforgeMode={isStarforgeMode}
-                isNotepadMode={isNotepadMode}
-                isDarkMode={isDarkMode}
               />
             )}
 
@@ -1221,6 +1070,7 @@ function App() {
         <ShowcaseModal
           onClose={() => setProfileView(null)}
           userData={userData}
+          onSave={saveProfile}
           onAchievement={updateAchievement}
           initialTab={profileView === "achievements" ? 1 : 0}
         />

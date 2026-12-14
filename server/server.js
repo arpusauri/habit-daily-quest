@@ -5,6 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
+const { profileOptions, saveProfile } = require("./profile");
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 5000;
@@ -609,6 +610,15 @@ async function recordAchievements(client, userId) {
   return result.rows;
 }
 
+app.post("/api/profile", authenticateUser, async (req, res) => {
+  try {
+    await saveProfile(pool, req, res);
+  } catch (err) {
+    console.error("Profile save error:", err.message);
+    res.status(500).json({ error: "Could not save your profile." });
+  }
+});
+
 app.post("/api/achievements/:id/:action", authenticateUser, async (req, res) => {
   const { id, action } = req.params;
   if (!/^[a-zA-Z]+_[1-9][0-9]{0,8}$/.test(id) ||
@@ -641,11 +651,20 @@ app.post("/api/achievements/:id/:action", authenticateUser, async (req, res) => 
     }
 
     const result = await pool.query(
-      `UPDATE public.users u SET equipped_badge = CASE WHEN $3 THEN $2 ELSE NULL END
-       WHERE u.id = $1 AND ($3 OR u.equipped_badge = $2)
-         AND EXISTS (SELECT 1 FROM public.player_achievements
-                     WHERE user_id = u.id AND achievement_id = $2)
-       RETURNING equipped_badge`,
+      `WITH owned AS (
+         SELECT id, array_remove(ARRAY[equipped_badge, badge_two, badge_three], NULL) AS pins
+         FROM public.users WHERE id = $1 FOR UPDATE
+       ), change AS (
+         SELECT id, CASE WHEN $3 THEN array_append(pins, $2::text)
+                         ELSE array_remove(pins, $2::text) END AS pins
+         FROM owned WHERE CASE WHEN $3 THEN cardinality(pins) < 3 AND NOT ($2 = ANY(pins))
+                               ELSE $2 = ANY(pins) END
+       )
+       UPDATE public.users u SET equipped_badge = c.pins[1], badge_two = c.pins[2], badge_three = c.pins[3]
+       FROM change c WHERE u.id = c.id AND EXISTS (
+         SELECT 1 FROM public.player_achievements WHERE user_id = u.id AND achievement_id = $2
+       )
+       RETURNING equipped_badge, badge_two, badge_three`,
       [req.userId, id, action === "equip"],
     );
     if (!result.rows.length) return res.status(409).json({ error: "Badge unavailable." });
@@ -738,6 +757,7 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
     res.json({
       user: {
         ...sanitizeUser(user),
+        profileOptions,
         inventory: inventoryResult.rows.map((row) => row.item_id),
         leaderboardRank,
         totalPlayers: parseInt(totalPlayersResult.rows[0].total) || 0,
@@ -992,6 +1012,7 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
     const result = await pool.query(
       `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme,
               u.equipped_border, u.equipped_font, u.equipped_badge,
+              u.badge_two, u.badge_three, u.profile,
               ARRAY(SELECT a.achievement_id FROM public.player_achievements a
                     WHERE a.user_id = u.id) AS "achievementIds",
               activity.total_quests_completed AS "totalQuestsCompleted",
@@ -1066,114 +1087,48 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
   }
 });
 
-// FIX [LOW]: Validasi tipe itemId
-app.post("/api/gacha/equip", authenticateUser, async (req, res) => {
-  try {
+// Bonus styles share the parent cosmetic's ownership without inflating item counts.
+const equipment = new Map([
+  ...["sr_dark", "ssr_matrix", "ssr_starforge", "ssr_notepad", "shop_aurora"]
+    .map(id => [id, { slot: "equipped_theme" }]),
+  ...["r_pink", "sr_gold", "shop_crown"].map(id => [id, { slot: "equipped_font" }]),
+  ["r_blue", { slot: "equipped_border" }],
+  ["gold", { slot: "equipped_border", parent: "sr_gold" }],
+  ["prism", { slot: "equipped_border", parent: "shop_crown" }],
+  ["flare", { slot: "equipped_border", level: 25 }],
+  ["mono", { slot: "equipped_font", parent: "ssr_notepad" }],
+]);
+
+function changeEquipment(remove) {
+  return async (req, res) => {
     const { itemId } = req.body ?? {};
-    const userId = req.userId;
-
-    if (!itemId || typeof itemId !== "string") {
-      return res.status(400).json({ error: "ID Item tidak valid." });
-    }
-
-    const checkOwn = await pool.query(
-      "SELECT * FROM inventory WHERE user_id = $1 AND item_id = $2",
-      [userId, itemId],
-    );
-    if (checkOwn.rows.length === 0) {
-      return res.status(400).json({ error: "You don't own this item yet!" });
-    }
-
-    let columnToUpdate = "";
-    if (itemId.startsWith("r_blue")) columnToUpdate = "equipped_border";
-    else if (itemId.startsWith("r_pink")) columnToUpdate = "equipped_font";
-    else if (itemId.startsWith("sr_dark")) columnToUpdate = "equipped_theme";
-    else if (itemId.startsWith("sr_gold")) columnToUpdate = "equipped_font";
-    else if (itemId.startsWith("ssr_matrix")) columnToUpdate = "equipped_theme";
-    else if (itemId === "ssr_starforge") columnToUpdate = "equipped_theme";
-    else if (itemId === "shop_aurora") columnToUpdate = "equipped_theme";
-    else if (itemId === "shop_crown") columnToUpdate = "equipped_font";
-    else if (itemId === "ssr_notepad") columnToUpdate = "equipped_theme";
-
-    if (columnToUpdate) {
-      await pool.query(
-        `UPDATE users SET ${columnToUpdate} = $1 WHERE id = $2`,
-        [itemId, userId],
+    const item = equipment.get(itemId);
+    if (!item) return res.status(400).json({ error: "Unknown cosmetic." });
+    const { slot, level, parent } = item;
+    try {
+      // The column comes only from the fixed slot list above.
+      const result = await pool.query(
+        `UPDATE users AS u SET ${slot} = CASE WHEN $3 THEN NULL ELSE $2 END
+         WHERE u.id = $1 AND CASE
+           WHEN $3 THEN u.${slot} = $2
+           WHEN $4::integer IS NOT NULL THEN u.level >= $4
+           ELSE EXISTS (SELECT 1 FROM inventory WHERE user_id = u.id AND item_id = $5)
+         END
+         RETURNING u.id, u.username, u.gems, u.equipped_border, u.equipped_font,
+                   u.equipped_theme, ARRAY(SELECT item_id FROM inventory WHERE user_id = u.id) AS inventory`,
+        [req.userId, itemId, remove, level ?? null, parent ?? itemId],
       );
+      if (!result.rows.length) return res.status(409).json({ error: "Cosmetic unavailable." });
+      res.json({ user: result.rows[0] });
+    } catch (err) {
+      console.error("Equipment error:", err.message);
+      res.status(500).json({ error: "Could not update equipment." });
     }
+  };
+}
 
-    const updatedUser = await pool.query("SELECT * FROM users WHERE id = $1", [
-      userId,
-    ]);
-    const inventoryResult = await pool.query(
-      "SELECT item_id FROM inventory WHERE user_id = $1",
-      [userId],
-    );
-
-    res.json({
-      user: {
-        id: updatedUser.rows[0].id,
-        username: updatedUser.rows[0].username,
-        gems: updatedUser.rows[0].gems,
-        equipped_border: updatedUser.rows[0].equipped_border,
-        equipped_font: updatedUser.rows[0].equipped_font,
-        equipped_theme: updatedUser.rows[0].equipped_theme,
-        inventory: inventoryResult.rows.map((row) => row.item_id),
-      },
-    });
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).json({ error: "Server error equipping item" });
-  }
-});
-
-// FIX [LOW]: Validasi tipe itemId
-app.post("/api/gacha/unequip", authenticateUser, async (req, res) => {
-  try {
-    const { itemId } = req.body ?? {};
-    const userId = req.userId;
-
-    if (!itemId || typeof itemId !== "string") {
-      return res.status(400).json({ error: "ID Item tidak valid." });
-    }
-
-    let columnToUpdate = "";
-    if (itemId.startsWith("r_blue")) columnToUpdate = "equipped_border";
-    else if (itemId.startsWith("r_pink")) columnToUpdate = "equipped_font";
-    else if (itemId.startsWith("sr_dark")) columnToUpdate = "equipped_theme";
-    else if (itemId.startsWith("sr_gold")) columnToUpdate = "equipped_font";
-    else if (itemId.startsWith("ssr_matrix")) columnToUpdate = "equipped_theme";
-    else if (itemId === "ssr_starforge") columnToUpdate = "equipped_theme";
-    else if (itemId === "shop_aurora") columnToUpdate = "equipped_theme";
-    else if (itemId === "shop_crown") columnToUpdate = "equipped_font";
-    else if (itemId === "ssr_notepad") columnToUpdate = "equipped_theme";
-
-    if (columnToUpdate) {
-      await pool.query(
-        `UPDATE users SET ${columnToUpdate} = NULL WHERE id = $1`,
-        [userId],
-      );
-    }
-
-    const updatedUser = await pool.query("SELECT * FROM users WHERE id = $1", [
-      userId,
-    ]);
-    const inventoryResult = await pool.query(
-      "SELECT item_id FROM inventory WHERE user_id = $1",
-      [userId],
-    );
-
-    res.json({
-      user: {
-        ...sanitizeUser(updatedUser.rows[0]),
-        inventory: inventoryResult.rows.map((row) => row.item_id),
-      },
-    });
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).json({ error: "Server error unequipping item" });
-  }
-});
+app.post("/api/gacha/equip", authenticateUser, changeEquipment(false));
+app.post("/api/gacha/unequip", authenticateUser, changeEquipment(true));
 
 app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
   const habitId = req.params.id;

@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import { ITEM_NAME_MAP, profileExtras, bonusStyles, inventoryStyles, themeIds } from "./itemNames";
+import { useState } from "react";
 
 const RARITY_STYLE = {
   R: { badge: "bg-sky-100 text-sky-700", accent: "border-sky-400" },
@@ -6,19 +7,9 @@ const RARITY_STYLE = {
   SSR: { badge: "bg-amber-100 text-amber-700", accent: "border-amber-400" },
 };
 
-const ITEM_NAME_MAP = {
-  r_blue: "Cyan Border",
-  r_pink: "Pink Text Font",
-  sr_dark: "Obsidian Dark Theme",
-  sr_gold: "Golden Name Tag",
-  ssr_matrix: "Animated Cyberpunk Matrix",
-  shop_aurora: "Aurora Dream Theme",
-  shop_crown: "Diamond Crown Tag",
-  ssr_starforge: "Starforge Celestial Theme",
-  ssr_notepad: "Notepad Theme",
-};
 
 const SPECIAL_RARITY = {
+  ...Object.fromEntries(bonusStyles.map(style => [style.id, style.rarity])),
   shop_aurora: "SR",
   shop_crown: "SSR",
   ssr_starforge: "SSR",
@@ -36,32 +27,24 @@ const CATEGORIES = [
   {
     id: "THEMES",
     label: "Themes",
-    itemIds: [
-      "sr_dark",
-      "ssr_matrix",
-      "shop_aurora",
-      "ssr_starforge",
-      "ssr_notepad",
-    ],
+    itemIds: themeIds,
   },
-  { id: "BORDERS", label: "Borders", itemIds: ["r_blue"] },
+  { id: "BORDERS", label: "Borders", itemIds: ["r_blue", "gold", "prism", "flare"] },
   {
     id: "TITLES",
     label: "Titles & Fonts",
-    itemIds: ["r_pink", "sr_gold", "shop_crown"],
+    itemIds: ["r_pink", "sr_gold", "shop_crown", "mono"],
   },
 ];
 
-const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
+const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) => {
   const [activeTab, setActiveTab] = useState("THEMES");
   const [selectedRarities, setSelectedRarities] = useState(["All"]);
   const [searchQuery, setSearchQuery] = useState("");
 
   if (!userData) return null;
 
-  const userInventory = Array.isArray(userData.inventory)
-    ? userData.inventory
-    : [];
+  const userInventory = inventoryStyles(userData);
 
   const handleToggleRarity = (rarity) => {
     if (rarity === "All") {
@@ -101,29 +84,29 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
 
   return (
     <div className="w-full flex-1 flex flex-col">
-      <div className="flex flex-1 bg-white">
+      <div className="flex flex-1">
         {/* ── SIDEBAR ── */}
-        <aside className="w-64 shrink-0 border-r border-gray-200 bg-gray-50 p-4 hidden sm:block">
+        <aside className="w-64 shrink-0 border-r border-line bg-board p-4 hidden sm:block">
           <div className="relative mb-6">
             <input
               type="text"
               placeholder="Search items..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white border-2 border-[#1e720f]/30 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f] transition-colors"
+              className="w-full bg-panel border-2 border-brand/30 rounded-sm px-3 py-2 text-sm text-copy placeholder-muted focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-700"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted hover:text-copy"
               >
                 Clear
               </button>
             )}
           </div>
 
-          <p className="text-xs font-black text-gray-500 uppercase tracking-wide mb-3">
+          <p className="text-xs font-black text-muted uppercase tracking-wide mb-3">
             Rarity
           </p>
           <div className="space-y-1">
@@ -139,8 +122,8 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                   <div
                     className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
                       isSelected
-                        ? "bg-[#1e720f] border-[#1e720f] text-white"
-                        : "bg-white border-gray-300 group-hover:border-gray-400"
+                        ? "bg-action border-brand text-white"
+                        : "bg-panel border-edge group-hover:border-muted"
                     }`}
                   >
                     {isSelected && (
@@ -162,8 +145,8 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                   <span
                     className={`text-sm ${
                       isSelected
-                        ? "font-bold text-gray-900"
-                        : "font-medium text-gray-600 group-hover:text-gray-900"
+                        ? "font-bold text-copy"
+                        : "font-medium text-muted group-hover:text-copy"
                     }`}
                   >
                     {rarity === "All" ? "All" : `Rarity ${rarity}`}
@@ -177,8 +160,8 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
         {/* ── CONTENT ── */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Top Bar: Title */}
-          <div className="border-b border-gray-200 px-6 pt-4 bg-gray-50/50">
-            <h2 className="text-xl font-black text-gray-900 mb-3">
+          <div className="border-b border-line px-6 pt-4 bg-board/50">
+            <h2 className="text-xl font-black text-copy mb-3">
               Inventory ({userInventory.length})
             </h2>
 
@@ -192,8 +175,8 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                     onClick={() => setActiveTab(cat.id)}
                     className={`pb-3 text-sm font-bold whitespace-nowrap cursor-pointer transition-all border-b-4 ${
                       activeTab === cat.id
-                        ? "border-[#1e720f] text-[#1e720f]"
-                        : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+                        ? "border-brand text-brand"
+                        : "border-transparent text-muted hover:text-copy hover:border-edge"
                     }`}
                   >
                     {cat.label}
@@ -204,7 +187,7 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
               <button
                 type="button"
                 onClick={() => setShowItemIndex(true)}
-                className="shrink-0 mb-2 text-xs px-3 py-1.5 rounded-md font-bold bg-[#51b330] text-white hover:bg-[#409228] cursor-pointer transition-all"
+                className="shrink-0 mb-2 text-xs px-3 py-1.5 rounded-md font-bold bg-action text-white hover:bg-action-hover cursor-pointer transition-all"
               >
                 Item Index
               </button>
@@ -219,7 +202,7 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                 placeholder="Search items..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-white border border-gray-300 rounded-sm px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-[#053b05] focus:border-[#1e720f]"
+                className="w-full bg-panel border border-edge rounded-sm px-3 py-2 text-sm text-copy placeholder-muted focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand"
               />
             </div>
             <div className="flex gap-2 overflow-x-auto">
@@ -232,8 +215,8 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                     onClick={() => handleToggleRarity(rarity)}
                     className={`shrink-0 px-3 py-1.5 text-xs font-black rounded-md transition-all ${
                       isSelected
-                        ? "bg-[#1e720f] text-white"
-                        : "bg-gray-100 text-gray-600"
+                        ? "bg-action text-white"
+                        : "bg-sunken text-muted"
                     }`}
                   >
                     {rarity}
@@ -246,7 +229,7 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
           {/* Item Grid */}
           <div className="p-6 flex-1">
             {visibleItems.length === 0 ? (
-              <div className="py-16 text-center text-gray-400 text-sm bg-gray-50 rounded-xl border border-gray-200">
+              <div className="py-16 text-center text-muted text-sm bg-board rounded-xl border border-line">
                 {searchQuery
                   ? `Item "${searchQuery}" not found.`
                   : "No items found in this category."}
@@ -255,6 +238,7 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                 {visibleItems.map((itemId) => {
                   const rank = getRank(itemId);
+                  const extra = profileExtras(userData.profileOptions, itemId);
                   const style = RARITY_STYLE[rank];
                   const bannerType = BANNER_TYPE[itemId];
                   const isExclusive =
@@ -267,7 +251,7 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                   return (
                     <div
                       key={itemId}
-                      className={`bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
+                      className={`bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
                     >
                       <div className="absolute top-2 left-2 flex gap-1">
                         <span
@@ -277,16 +261,27 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
                         </span>
                       </div>
                       {isEquipped && (
-                        <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#51b330]" />
+                        <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-action" />
                       )}
 
                       <div className="flex-1 flex flex-col items-center justify-center p-4 pt-8 text-center">
-                        <h4 className="font-bold text-xs text-gray-800 mb-1.5">
+                        {activeTab === "THEMES" && (
+                          <div data-game-theme={itemId} className="theme-sample mb-2 flex h-12 w-full max-w-36 flex-col gap-1 rounded border border-line p-1.5" aria-hidden="true">
+                            <div className="h-2 rounded-sm bg-nav" />
+                            <div className="flex flex-1 items-center justify-between rounded-sm border-l-2 border-highlight bg-panel px-2">
+                              <span className="h-1 w-1/2 rounded bg-muted" /><span className="h-2 w-1/4 rounded-sm bg-action" />
+                            </div>
+                          </div>
+                        )}
+                        {activeTab === "BORDERS" && <span className="profile-frame mb-2 grid size-10 place-items-center rounded-sm font-black" data-frame={itemId}>{userData.username?.[0]}</span>}
+                        {activeTab === "TITLES" && <span className="mb-2 rounded-sm bg-nav px-3 py-1"><span className="player-name font-bold" data-font={itemId}>Gambit</span></span>}
+                        <h4 className="font-bold text-xs text-copy mb-1.5">
                           {ITEM_NAME_MAP[itemId] || itemId}
                         </h4>
+                        {extra && <p className="mb-1 text-[11px] font-semibold text-brand">+ {extra}</p>}
                         <div className="flex flex-wrap justify-center gap-1">
                           {bannerType && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sunken text-muted">
                               {bannerType}
                             </span>
                           )}
@@ -300,13 +295,12 @@ const Inventory = ({ userData, equipItem, unequipItem, setShowItemIndex }) => {
 
                       <button
                         type="button"
-                        onClick={() =>
-                          isEquipped ? unequipItem(itemId) : equipItem(itemId)
-                        }
-                        className={`w-full border-t py-2.5 text-xs font-black cursor-pointer transition-colors ${
+                        disabled={equipping}
+                        onClick={() => changeEquipment(itemId, isEquipped)}
+                        className={`w-full disabled:cursor-wait disabled:opacity-60 border-t py-2.5 text-xs font-black cursor-pointer transition-colors ${
                           isEquipped
-                            ? "bg-white border-gray-200 text-red-600 hover:bg-red-50"
-                            : "bg-[#51b330] border-[#51b330] text-white hover:bg-[#409228]"
+                            ? "bg-panel border-line text-danger hover:bg-danger/10"
+                            : "bg-action border-highlight text-white hover:bg-action-hover"
                         }`}
                       >
                         {isEquipped ? "Unequip" : "Equip"}
