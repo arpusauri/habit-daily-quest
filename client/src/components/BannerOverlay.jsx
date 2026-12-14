@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from "react";
+import GemIcon from "../assets/icons/gem.svg?react";
 
 const HARD_PITY = 20;
+
+function PullLabel() {
+  return (
+    <span className="inline-flex items-center whitespace-nowrap">
+      Pull 1x (
+      <GemIcon aria-hidden="true" className="mx-1 h-5 w-5 shrink-0" />
+      50 Gems)
+    </span>
+  );
+}
 
 function BannerOverlay({
   isOpen,
@@ -185,9 +196,9 @@ function BannerOverlay({
                   type="button"
                   onClick={handlePull}
                   disabled={isRolling}
-                  className="w-full sm:w-auto px-8 py-3 text-sm font-black bg-[#51b330] text-white rounded-xl hover:bg-[#409228] transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(81,179,48,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-[#51b330] text-white rounded-xl hover:bg-[#409228] transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(81,179,48,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Pull 1x (50 Gems)
+                  <PullLabel />
                 </button>
               </div>
             ) : (
@@ -220,9 +231,9 @@ function BannerOverlay({
                   type="button"
                   onClick={handlePull}
                   disabled={isRolling || !bannerStatus.isActive}
-                  className="w-full sm:w-auto px-8 py-3 text-sm font-black bg-amber-400 text-black rounded-xl hover:bg-amber-300 transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(251,191,36,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-amber-400 text-black rounded-xl hover:bg-amber-300 transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(251,191,36,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Pull 1x (50 Gems)
+                  <PullLabel />
                 </button>
               </div>
             )}

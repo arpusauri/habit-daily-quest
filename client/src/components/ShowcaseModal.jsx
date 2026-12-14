@@ -1,396 +1,269 @@
-import React, { useRef, useState } from "react";
-import { toPng } from "html-to-image";
+import { useEffect, useId, useRef, useState } from "react";
+import { getAchievements } from "./achievements";
 
-const CARD_THEME_STYLES = {
-  ssr_matrix:
-    "bg-black border-emerald-500 text-emerald-400 shadow-[0_0_30px_rgba(16,185,129,0.3)]",
-  ssr_starforge:
-    "bg-gradient-to-br from-slate-950 via-amber-950/40 to-slate-900 border-amber-500/60 text-amber-300 shadow-[0_0_30px_rgba(245,158,11,0.3)]",
-  ssr_notepad:
-    "bg-[#FFFBF2] border-orange-300 text-stone-800 shadow-[0_0_20px_rgba(251,146,60,0.2)]",
-  shop_aurora:
-    "bg-gradient-to-br from-slate-950 via-fuchsia-950/40 to-indigo-950 border-fuchsia-500/60 text-fuchsia-300 shadow-[0_0_30px_rgba(217,70,239,0.3)]",
-  sr_dark:
-    "bg-slate-900 border-slate-700 text-slate-100 shadow-[0_0_25px_rgba(0,0,0,0.5)]",
-  default:
-    "bg-gradient-to-br from-green-50 via-white to-white border-[#51b330]/40 text-[#1e720f] shadow-[0_0_30px_rgba(81,179,48,0.2)]",
+const themes = {
+  ssr_matrix: "bg-black text-emerald-400",
+  ssr_starforge: "bg-gradient-to-br from-slate-950 via-amber-950 to-slate-900 text-amber-200",
+  ssr_notepad: "bg-[#FFFBF2] text-stone-800",
+  shop_aurora: "bg-gradient-to-br from-slate-950 via-purple-950 to-indigo-950 text-fuchsia-200",
+  sr_dark: "bg-slate-900 text-slate-100",
 };
 
-const ShowcaseModal = ({ isOpen, onClose, userData, equippedCosmetics }) => {
-  const cardRef = useRef(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [copied, setCopied] = useState(false);
+const icons = {
+  totalQuestsCompleted: "M4 4h16v16H4z M8 12l3 3 5-6",
+  activeDays: "M3 5h18v16H3z M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2",
+  totalPulls: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
+  cosmeticsCount: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10",
+  level: "M4 12l8-8 8 8M4 20l8-8 8 8",
+  trophy: "M6 3h12v6a6 6 0 0 1-12 0z M6 5H2q0 7 5 7m11-7h4q0 7-5 7M12 15v6m-5 0h10",
+  close: "M6 6l12 12M6 18L18 6",
+  stats: "M4 20V10h3v10zM11 20V4h3v16zM18 20v-7h3v7z",
+  copy: "M9 9h11v12H9zM15 6V3H4v12h2",
+};
 
-  if (!isOpen) return null;
+function Icon({ name }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+      <path d={icons[name]} />
+    </svg>
+  );
+}
 
-  const themeStyle =
-    CARD_THEME_STYLES[equippedCosmetics?.theme] || CARD_THEME_STYLES.default;
-  const isNotepad = equippedCosmetics?.theme === "ssr_notepad";
-  const isDefault = !equippedCosmetics?.theme;
+const stats = [
+  ["totalQuestsCompleted", "Quests done"],
+  ["activeDays", "Active days"],
+  ["totalPulls", "Total pulls"],
+  ["cosmeticsCount", "Items owned"],
+];
 
-  const textStyleNotepad = isNotepad ? "text-orange-600" : "text-current";
-  const borderStyleNotepad = isNotepad
-    ? "border-orange-300"
-    : "border-current/20";
+function AchievementList({ badges, equipped, onAchievement }) {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
 
-  const nameStyle =
-    equippedCosmetics?.title === "shop_crown"
-      ? "text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-300 to-yellow-300 font-black tracking-widest drop-shadow-[0_2px_10px_rgba(217,70,239,0.6)] animate-pulse"
-      : equippedCosmetics?.title === "sr_gold"
-        ? "text-yellow-400 font-extrabold tracking-widest drop-shadow-[0_2px_8px_rgba(234,179,8,0.6)] animate-bounce"
-        : equippedCosmetics?.title === "r_pink"
-          ? "text-pink-400 font-serif italic font-bold tracking-wide"
-          : isDefault
-            ? "text-[#1e720f] font-black"
-            : "text-white font-bold";
-
-  const handleCopyUID = () => {
-    navigator.clipboard.writeText(userData?.id?.toString() || "");
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleDownloadPNG = async () => {
-    if (!cardRef.current) return;
-    setIsExporting(true);
-
+  async function update(badge, action) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback("");
     try {
-      const dataUrl = await toPng(cardRef.current, {
-        cacheBust: true,
-        pixelRatio: 2,
-      });
-      const link = document.createElement("a");
-      link.download = `${userData?.username || "player"}-showcase.png`;
-      link.href = dataUrl;
-      link.click();
-    } catch (err) {
-      console.error("Gagal mendownload showcase card:", err);
+      await onAchievement(badge.id, action);
+      setFeedback(action === "claim" ? "Reward claimed for " + badge.name : action === "equip" ? badge.name + " equipped" : "Badge removed");
+    } catch (error) {
+      setFeedback(error.message || "Could not update achievement.");
     } finally {
-      setIsExporting(false);
+      setBusy(false);
     }
-  };
+  }
+  const [filter, setFilter] = useState("All");
+  const visible = badges.filter(b => filter === "All" || b.unlocked === (filter === "Earned"));
+  return (
+    <section aria-label="Achievements" className="border-t border-current/15">
+      <div className="flex gap-1 p-3">
+        {["All", "Earned", "In progress"].map(label => (
+          <button type="button" key={label} aria-pressed={filter === label}
+            className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-bold hover:bg-current/5 aria-pressed:bg-[#1e720f] aria-pressed:text-white"
+            onClick={() => setFilter(label)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p role="status" className="px-4 pb-2 text-xs font-semibold empty:hidden">{feedback}</p>
+      <ul className="max-h-[min(38dvh,20rem)] overflow-y-auto overscroll-contain px-4 pb-2" tabIndex={0} aria-label={filter + " achievements"}>
+        {visible.map(b => (
+          <li key={b.name} className="flex items-center gap-3 border-t border-current/10 py-2.5">
+            <span className={`grid size-9 shrink-0 place-items-center rounded-sm ${b.unlocked ? "bg-[#def6d5] text-[#1e720f]" : "bg-current/5"}`}>
+              <Icon name={b.stat} />
+            </span>
+            <div className="flex-1">
+              <div className="flex items-center justify-between gap-1">
+                <h3 className="text-sm font-bold">{b.name}</h3>
+                <span className="text-xs font-bold tabular-nums">{b.unlocked ? "Earned" : `${b.progress}/${b.goal}`}</span>
+              </div>
+              <p className="text-xs opacity-80">{b.description}</p>
+              {b.record && onAchievement && (
+                <>
+                  <p className="mt-1 text-[11px] opacity-80">
+                    {b.record.unlockedAt ? "Earned " + new Date(b.record.unlockedAt).toLocaleDateString() : "Previously earned"}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold">
+                    {b.record.claimedAt ? <span>Claimed</span> : (
+                      <button type="button" disabled={busy} onClick={() => update(b, "claim")}
+                        className="min-h-9 cursor-pointer rounded-sm bg-[#1e720f] px-2 text-white hover:bg-green-800 disabled:opacity-50">
+                        Claim {b.record.gems ? b.record.gems + " Gems" : b.record.shards + " Shards"}
+                      </button>
+                    )}
+                    <button type="button" disabled={busy} aria-pressed={equipped === b.id}
+                      onClick={() => update(b, equipped === b.id ? "unequip" : "equip")}
+                      className="min-h-9 cursor-pointer rounded-sm border border-current/30 px-2 hover:bg-current/5 disabled:opacity-50">
+                      {equipped === b.id ? "Unequip" : "Equip badge"}
+                    </button>
+                  </div>
+                </>
+              )}
+              {!b.unlocked && (
+                <div className="mt-1.5 h-1 overflow-hidden rounded-sm bg-current/10">
+                  <div className="h-full bg-[#51b330]" style={{ width: `${100 * b.progress / b.goal}%` }} />
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+        {!visible.length && <li className="py-5 text-center text-sm">{filter === "Earned" ? "Complete a quest to earn First steps." : "All achievements earned!"}</li>}
+      </ul>
+    </section>
+  );
+}
+
+function PlayerCard({ player, onClose, initialTab, onAchievement }) {
+  const id = useId();
+  const [tab, setTab] = useState(initialTab);
+  const [message, setMessage] = useState("");
+  const badges = getAchievements(player);
+  const earned = badges.filter(b => b.unlocked);
+  const equipped = earned.find(b => b.id === player.equipped_badge);
+  const next = !badges[0].unlocked ? badges[0] : badges.filter(b => !b.unlocked)
+    .sort((a, b) => b.progress / b.goal - a.progress / a.goal)[0];
+  const light = !themes[player.equipped_theme] || player.equipped_theme === "ssr_notepad";
+  const nameStyle = {
+    shop_crown: "bg-gradient-to-r from-cyan-600 via-fuchsia-500 to-yellow-500 bg-clip-text text-transparent",
+    sr_gold: light ? "text-amber-700" : "text-yellow-400",
+    r_pink: "font-serif italic text-pink-500",
+  }[player.equipped_font];
+  const matrix = player.inventory?.includes("ssr_matrix") || player.equipped_theme === "ssr_matrix";
+
+  useEffect(() => {
+    if (!message) return;
+    const timeout = setTimeout(() => setMessage(""), 2200);
+    return () => clearTimeout(timeout);
+  }, [message]);
+
+  function navigateTabs(event) {
+    const target = { ArrowLeft: 1 - tab, ArrowRight: 1 - tab, Home: 0, End: 1 }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    setTab(target);
+    event.currentTarget.children[target].focus();
+  }
+
+  async function copyId() {
+    try {
+      await navigator.clipboard.writeText(String(player.id));
+      setMessage("UID copied");
+    } catch {
+      setMessage("Copy manually: " + player.id);
+    }
+  }
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
-      onClick={onClose}
-    >
-      <div
-        className="flex flex-col items-center max-w-md w-full"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* ================= AREA KARTU ================= */}
-        <div className="relative w-full">
-          {/* Tombol Close — pojok kanan atas, di luar area export PNG */}
-          <button
-            type="button"
-            onClick={onClose}
-            className="absolute -top-2 -right-2 z-10 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 border border-white/10 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-lg"
-            aria-label="Tutup"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="w-4 h-4"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-
-          <div
-            ref={cardRef}
-            className={`w-full p-6 rounded-3xl border-2 transition-all relative overflow-hidden ${themeStyle}`}
-          >
-            {/* Background Glow */}
-            <div className="absolute -top-12 -right-12 w-40 h-40 rounded-full bg-current opacity-10 blur-3xl pointer-events-none" />
-
-            {/* HEADER */}
-            <div className="flex justify-between items-start mb-5 border-b border-current/20 pb-3">
-              <span
-                className={`font-black tracking-widest text-xs uppercase opacity-80 ${textStyleNotepad}`}
-              >
-                PLAYER CARD
+    <div className={themes[player.equipped_theme] || "bg-white text-gray-800"}>
+      <header className="flex items-center justify-between gap-2 border-b border-current/15 px-4 py-2">
+        <h2 className={`text-xs font-black uppercase tracking-widest ${light ? "text-[#1e720f]" : ""}`}>Player card</h2>
+        <button type="button" aria-label="Close player card" onClick={onClose}
+          className="grid size-8 cursor-pointer place-items-center rounded-sm hover:bg-current/10">
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="flex items-center gap-3 p-4">
+        <div className={`grid size-12 shrink-0 place-items-center rounded-sm border-2 text-xl font-black ${player.equipped_border === "r_blue" ? "border-cyan-400 bg-cyan-950 text-cyan-300" : light ? "border-[#51b330] bg-green-50 text-[#1e720f]" : "border-current/40 bg-current/10"}`}>
+          {player.username?.[0]?.toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <h3 className={`truncate text-lg font-black ${nameStyle || ""}`} title={player.username}>{player.username}</h3>
+            <span className="shrink-0 rounded-sm bg-[#1e720f] px-1.5 py-0.5 text-[11px] font-bold text-white">Lv. {player.level || 1}</span>
+            {player.leaderboardRank && (
+              <span className={`inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${light ? "bg-amber-50 text-amber-900" : "bg-white/10 text-amber-200"}`}>
+                <Icon name="trophy" />
+                {player.board === "streak" ? "Streak" : "Rank"} #{player.leaderboardRank}
               </span>
-              <div className="text-right">
-                {userData?.leaderboardRank && (
-                  <span className={`text-sm font-black ${textStyleNotepad}`}>
-                    Level Rank #{userData.leaderboardRank}/
-                    {userData.totalPlayers}
-                  </span>
-                )}
-              </div>
+            )}
+          </div>
+          {equipped && (
+            <div className="mt-1 flex items-center gap-1 text-xs font-bold">
+              <Icon name={equipped.stat} />{equipped.name}
             </div>
-
-            {/* USER INFO: Avatar + Name + Level + UID */}
-            <div className="flex items-center gap-4 mb-6">
-              <div className="relative">
-                <div
-                  className={`w-16 h-16 rounded-2xl flex items-center justify-center font-black text-2xl border-2 shadow-md ${
-                    equippedCosmetics?.border === "r_blue"
-                      ? "border-cyan-400 bg-cyan-950/50 text-cyan-300"
-                      : isDefault
-                        ? "border-[#51b330] bg-[#51b330]/10 text-[#1e720f]"
-                        : "border-current bg-current/10"
-                  }`}
-                >
-                  {userData?.username?.[0]?.toUpperCase() || "P"}
-                </div>
-                <div
-                  className={`absolute -bottom-2 -right-2 w-7 h-7 rounded-full flex items-center justify-center font-black text-xs shadow-lg border-2 ${
-                    isDefault
-                      ? "bg-[#51b330] text-white border-[#7ad950]"
-                      : "bg-gradient-to-r from-purple-500 to-indigo-600 text-white border-current/30"
-                  }`}
-                >
-                  {userData?.level || 1}
-                </div>
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <h3
-                    className={`text-2xl truncate tracking-wide ${nameStyle}`}
-                  >
-                    {userData?.username || "Anonymous Player"}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleCopyUID}
-                    className={`shrink-0 text-xs transition-all ${
-                      copied ? "scale-110" : "hover:scale-105"
-                    }`}
-                    title="Copy UID"
-                  >
-                    {copied ? "✓" : "Copy UID"}
-                  </button>
-                </div>
-
-                <div
-                  className={`text-xs font-mono mb-1 ${
-                    isDefault ? "text-[#1e720f]/60" : "opacity-60"
-                  }`}
-                >
-                  UID : {userData?.id || "0000"}
-                </div>
-                {userData?.created_at && (
-                  <div
-                    className={`text-xs font-mono ${
-                      isDefault ? "text-[#1e720f]/60" : "opacity-60"
-                    }`}
-                  >
-                    Joined At{" : "}
-                    {new Date(userData.created_at).toLocaleDateString("en-US", {
-                      month: "long",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* TOTAL STATS SECTION */}
-            <div className="mb-4">
-              <span
-                className={`text-s font-black uppercase opacity-70 ${textStyleNotepad}`}
-              >
-                Information & Stats
-              </span>
-            </div>
-
-            {/* STATS GRID (2x2 left-aligned) */}
-            <div
-              className={`grid grid-cols-2 gap-2 p-3 rounded-xl ${
-                isNotepad
-                  ? "bg-orange-100/50"
-                  : isDefault
-                    ? "bg-[#51b330]/10"
-                    : "bg-black/20"
-              }`}
-            >
-              <div
-                className={`p-2 rounded-lg text-left border ${
-                  isNotepad
-                    ? "bg-white border-orange-200 text-stone-700"
-                    : isDefault
-                      ? "bg-white border-[#51b330]/30 text-[#1e720f]"
-                      : "bg-current/5 border-current/10 text-current"
-                }`}
-              >
-                <div className="text-[11px] font-bold uppercase opacity-70">
-                  Active Days
-                </div>
-                <div className="text-2xl font-black">
-                  {userData?.activeDays || 0}
-                </div>
-              </div>
-
-              <div
-                className={`p-2 rounded-lg text-left border ${
-                  isNotepad
-                    ? "bg-white border-orange-200 text-stone-700"
-                    : isDefault
-                      ? "bg-white border-[#51b330]/30 text-[#1e720f]"
-                      : "bg-current/5 border-current/10 text-current"
-                }`}
-              >
-                <div className="text-[11px] font-bold uppercase opacity-70">
-                  Quests Done
-                </div>
-                <div className="text-2xl font-black">
-                  {userData?.totalQuestsCompleted || 0}
-                </div>
-              </div>
-
-              <div
-                className={`p-2 rounded-lg text-left border ${
-                  isNotepad
-                    ? "bg-white border-orange-200 text-stone-700"
-                    : isDefault
-                      ? "bg-white border-[#51b330]/30 text-[#1e720f]"
-                      : "bg-current/5 border-current/10 text-current"
-                }`}
-              >
-                <div className="text-[11px] font-bold uppercase opacity-70">
-                  Total Pulls
-                </div>
-                <div className="text-2xl font-black">
-                  {userData?.totalPulls || 0}
-                </div>
-              </div>
-
-              <div
-                className={`p-2 rounded-lg text-left border ${
-                  isNotepad
-                    ? "bg-white border-orange-200 text-stone-700"
-                    : isDefault
-                      ? "bg-white border-[#51b330]/30 text-[#1e720f]"
-                      : "bg-current/5 border-current/10 text-current"
-                }`}
-              >
-                <div className="text-[11px] font-bold uppercase opacity-70">
-                  Items Owned
-                </div>
-                <div className="text-2xl font-black">
-                  {userData?.cosmeticsCount || 0}
-                </div>
-              </div>
-            </div>
-
-            {/* ACHIEVEMENTS TAB */}
-            <div
-              className={`mt-5 p-3 rounded-xl border ${
-                isNotepad
-                  ? "bg-orange-100/50 border-orange-200"
-                  : isDefault
-                    ? "bg-[#51b330]/10 border-[#51b330]/30"
-                    : `bg-black/20 border-current/10`
-              }`}
-            >
-              <div
-                className={`text-[10px] font-black uppercase opacity-70 mb-2 ${textStyleNotepad}`}
-              >
-                ⭐ Achievements
-              </div>
-              <div className="space-y-1">
-                {userData?.activeDays >= 7 && (
-                  <div
-                    className={`text-xs font-bold ${
-                      isDefault ? "text-[#1e720f]" : "text-current"
-                    }`}
-                  >
-                    🏆 Perfect Week — 7+ active days
-                  </div>
-                )}
-                {userData?.cosmeticsCount >= 10 && (
-                  <div
-                    className={`text-xs font-bold ${
-                      isDefault ? "text-[#1e720f]" : "text-current"
-                    }`}
-                  >
-                    💎 Collector — 10+ items owned
-                  </div>
-                )}
-                {userData?.totalPulls >= 100 && (
-                  <div
-                    className={`text-xs font-bold ${
-                      isDefault ? "text-[#1e720f]" : "text-current"
-                    }`}
-                  >
-                    🎰 Gacha Addict — 100+ total pulls
-                  </div>
-                )}
-                {equippedCosmetics?.theme === "ssr_matrix" && (
-                  <div
-                    className={`text-xs font-bold ${
-                      isDefault ? "text-[#1e720f]" : "text-current"
-                    }`}
-                  >
-                    🔒 Limited Hunter — owns Limited item
-                  </div>
-                )}
-                {!userData?.activeDays &&
-                  !userData?.cosmeticsCount &&
-                  !userData?.totalPulls && (
-                    <div
-                      className={`text-xs opacity-60 ${
-                        isDefault ? "text-[#1e720f]/70" : "text-current"
-                      }`}
-                    >
-                      Keep grinding to unlock achievements!
-                    </div>
-                  )}
-              </div>
-            </div>
-
-            {/* FOOTER */}
-            <div
-              className={`flex justify-between items-center text-[10px] font-mono pt-3 mt-3 border-t ${borderStyleNotepad} opacity-50`}
-            >
-              <span>HABIT_GACHA_APP</span>
-              <span>VER {import.meta.env?.VITE_APP_VERSION || "v0.7.1"}</span>
-            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 text-xs">
+            <button type="button" onClick={copyId} title="Copy UID" aria-label={`Copy UID ${player.id}`}
+              className="inline-flex min-h-7 cursor-pointer items-center gap-1 font-semibold underline underline-offset-2 hover:decoration-2">
+              UID {player.id} <Icon name="copy" />
+            </button>
+            <span role="status" className="select-all font-semibold empty:hidden">{message}</span>
+            {!message && player.created_at && <span>Joined {new Date(player.created_at).toLocaleDateString("en-US", { month: "short", year: "numeric" })}</span>}
           </div>
         </div>
-
-        {/* ================= ACTION: Share PNG — pill kecil, mengambang di bawah kartu ================= */}
-        <button
-          type="button"
-          onClick={handleDownloadPNG}
-          disabled={isExporting}
-          className="mt-4 flex items-center gap-2 px-5 py-2 bg-[#51b330] hover:bg-[#409228] text-white font-bold rounded-full text-xs transition-all shadow-lg shadow-[#51b330]/30 disabled:opacity-50 active:scale-95 cursor-pointer"
-        >
-          {isExporting ? (
-            "Menyimpan..."
-          ) : (
-            <>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="w-4 h-4"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              Share as PNG
-            </>
-          )}
-        </button>
+      </div>
+      <div role="tablist" aria-label="Player details" onKeyDown={navigateTabs}
+        className="grid grid-cols-2 border-b border-current/15 px-4">
+        {["Stats", "Achievements"].map((label, index) => (
+          <button key={label} type="button" role="tab"
+            id={`${id}-tab-${index}`} aria-controls={`${id}-panel-${index}`}
+            aria-selected={tab === index} tabIndex={tab === index ? 0 : -1}
+            onClick={() => setTab(index)}
+            className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 border-b-[3px] border-transparent text-sm font-bold hover:bg-current/5 aria-selected:border-[#51b330] ${light ? "aria-selected:text-[#1e720f]" : ""}`}>
+            <Icon name={index === 0 ? "stats" : "trophy"} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${id}-panel-0`} aria-labelledby={`${id}-tab-0`} hidden={tab !== 0} tabIndex={0}>
+        <dl className="grid grid-cols-2 gap-2.5 p-4">
+          {stats.map(([stat, label]) => (
+            <div key={stat} className="rounded-sm border border-current/15 px-2 py-4 sm:p-5">
+              <dt className="flex items-center gap-1.5 text-xs font-semibold sm:text-sm">
+                <Icon name={stat} />{label}
+              </dt>
+              <dd className={`mt-2 text-2xl font-black tabular-nums sm:text-3xl ${light ? "text-[#1e720f]" : ""}`}>
+                {(player[stat] ?? 0).toLocaleString()}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div role="tabpanel" id={`${id}-panel-1`} aria-labelledby={`${id}-tab-1`} hidden={tab !== 1}>
+        <div className="p-4">
+          <div className="flex justify-between text-sm font-bold">
+            <span>Earned</span>
+            <span className="tabular-nums">{earned.length} / {badges.length}</span>
+          </div>
+          <div className="my-2 h-1.5 overflow-hidden rounded-sm bg-current/10">
+            <div className="h-full bg-[#51b330]" style={{ width: `${100 * earned.length / badges.length}%` }} />
+          </div>
+          <p className="text-xs">{next ? `Next up · ${next.description} (${next.progress}/${next.goal})` : "All achievements earned!"}</p>
+          {matrix && <p className="mt-1 text-xs font-bold">Bonus badge · Limited Hunter</p>}
+        </div>
+        <AchievementList badges={badges} equipped={player.equipped_badge} onAchievement={onAchievement} />
       </div>
     </div>
   );
-};
+}
 
-export default ShowcaseModal;
+export default function ShowcaseModal({ userData, onClose, initialTab = 0, onAchievement }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} aria-label="Player card" onCancel={onClose}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      className="fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%_-_1.5rem)] max-w-md overflow-y-auto overscroll-contain rounded-md border border-gray-200/30 bg-white p-0 shadow-xl backdrop:bg-black/55 backdrop:backdrop-blur-sm">
+      {userData.loading ? (
+        <div className="relative grid h-[25.25rem] place-items-center sm:h-[27.25rem]">
+          <button type="button" aria-label="Close player card" onClick={onClose}
+            className="absolute top-2 right-4 grid size-8 cursor-pointer place-items-center rounded-sm hover:bg-gray-100">
+            <Icon name="close" />
+          </button>
+          <div role="status" className="grid justify-items-center gap-3 text-sm font-semibold text-[#1e720f]">
+            <span aria-hidden="true" className="size-8 rounded-full border-[3px] border-green-100 border-t-[#1e720f] motion-safe:animate-spin" />
+            Loading profile...
+          </div>
+        </div>
+      ) : (
+        <PlayerCard onAchievement={onAchievement} player={userData} onClose={onClose} initialTab={initialTab} />
+      )}
+    </dialog>
+  );
+}

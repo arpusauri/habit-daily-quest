@@ -604,6 +604,58 @@ async function refreshQuestDay(client, userId) {
   return updated.rows[0];
 }
 
+async function recordAchievements(client, userId) {
+  const result = await client.query("SELECT * FROM public.record_achievements($1)", [userId]);
+  return result.rows;
+}
+
+app.post("/api/achievements/:id/:action", authenticateUser, async (req, res) => {
+  const { id, action } = req.params;
+  if (!/^[a-zA-Z]+_[1-9][0-9]{0,8}$/.test(id) ||
+      !["claim", "equip", "unequip"].includes(action)) {
+    return res.status(400).json({ error: "Invalid achievement action." });
+  }
+
+  try {
+    if (action === "claim") {
+      // The conditional update and the balance change are one atomic statement.
+      const result = await pool.query(
+        `WITH claimed AS (
+           UPDATE public.player_achievements
+           SET claimed_at = now()
+           WHERE user_id = $1 AND achievement_id = $2 AND claimed_at IS NULL
+           RETURNING user_id, achievement_id, claimed_at
+         )
+         UPDATE public.users u
+         SET gems = COALESCE(u.gems, 0) + d.gems,
+             shards = COALESCE(u.shards, 0) + d.shards
+         FROM claimed c JOIN public.achievement_definitions d ON d.id = c.achievement_id
+         WHERE u.id = c.user_id
+         RETURNING u.gems, u.shards, c.claimed_at AS "claimedAt"`,
+        [req.userId, id],
+      );
+      if (!result.rows.length) {
+        return res.status(409).json({ error: "Reward already claimed or not unlocked." });
+      }
+      return res.json(result.rows[0]);
+    }
+
+    const result = await pool.query(
+      `UPDATE public.users u SET equipped_badge = CASE WHEN $3 THEN $2 ELSE NULL END
+       WHERE u.id = $1 AND ($3 OR u.equipped_badge = $2)
+         AND EXISTS (SELECT 1 FROM public.player_achievements
+                     WHERE user_id = u.id AND achievement_id = $2)
+       RETURNING equipped_badge`,
+      [req.userId, id, action === "equip"],
+    );
+    if (!result.rows.length) return res.status(409).json({ error: "Badge unavailable." });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("Achievement error:", err.message);
+    res.status(500).json({ error: "Could not update achievement." });
+  }
+});
+
 async function refreshDashboardPlayer(userId) {
   const client = await pool.connect();
   try {
@@ -617,6 +669,15 @@ async function refreshDashboardPlayer(userId) {
         [userId],
       );
       if (login.rows.length) player.last_login = login.rows[0].last_login;
+      player.newAchievements = await recordAchievements(client, userId);
+      const earned = await client.query(
+        `SELECT d.id, a.unlocked_at AS "unlockedAt", a.claimed_at AS "claimedAt", d.gems, d.shards
+         FROM public.player_achievements a
+         JOIN public.achievement_definitions d ON d.id = a.achievement_id
+         WHERE a.user_id = $1`,
+        [userId],
+      );
+      player.achievements = earned.rows;
     }
     const reset = await client.query(
       "SELECT (CURRENT_DATE + 1)::timestamptz AS next_reset_at",
@@ -670,7 +731,7 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
       [userId],
     );
     const cosmeticsCountResult = await pool.query(
-      `SELECT COUNT(*) as total FROM inventory WHERE user_id = $1`,
+      `SELECT COUNT(DISTINCT item_id) as total FROM inventory WHERE user_id = $1`,
       [userId],
     );
 
@@ -790,11 +851,13 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       [userId],
     );
 
+    const newAchievements = await recordAchievements(client, userId);
     await client.query("COMMIT");
 
     res.json({
       user: {
         ...sanitizeUser(updatedUser.rows[0]),
+        newAchievements,
         inventory: inventoryResult.rows.map((row) => row.item_id),
       },
       habits: updatedHabits.rows,
@@ -928,10 +991,12 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
     // Each parameter uses the type of the column it is compared with.
     const result = await pool.query(
       `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme,
-              u.equipped_border, u.equipped_font,
+              u.equipped_border, u.equipped_font, u.equipped_badge,
+              ARRAY(SELECT a.achievement_id FROM public.player_achievements a
+                    WHERE a.user_id = u.id) AS "achievementIds",
               activity.total_quests_completed AS "totalQuestsCompleted",
               activity.active_days AS "activeDays",
-              (SELECT COUNT(*) FROM inventory WHERE user_id = $2) AS "cosmeticsCount",
+              (SELECT COUNT(DISTINCT item_id) FROM inventory WHERE user_id = $2) AS "cosmeticsCount",
               (SELECT COUNT(*) FROM gacha_history WHERE user_id = $3) AS "totalPulls"
        FROM users u
        CROSS JOIN (
@@ -1300,6 +1365,7 @@ app.post(
         ],
       );
 
+      result.user.newAchievements = await recordAchievements(client, userId);
       await client.query("COMMIT");
       res.json(result);
     } catch (err) {
@@ -1411,11 +1477,13 @@ app.post("/api/shop/redeem", authenticateUser, async (req, res) => {
       [userId],
     );
 
+    const newAchievements = await recordAchievements(client, userId);
     await client.query("COMMIT");
 
     res.json({
       user: {
         ...sanitizeUser(updatedUser.rows[0]),
+        newAchievements,
         inventory: inventoryResult.rows.map((row) => row.item_id),
       },
       redeemedItem: item,
@@ -1470,6 +1538,7 @@ app.post(
         ],
       );
 
+      result.user.newAchievements = await recordAchievements(client, userId);
       await client.query("COMMIT");
       res.json(result);
     } catch (err) {

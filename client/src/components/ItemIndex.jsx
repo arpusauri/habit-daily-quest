@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const MASTER_ITEMS = [
   {
@@ -63,161 +63,142 @@ const MASTER_ITEMS = [
 ];
 
 const CATEGORIES = [
-  { id: "ALL", label: "✨ Semua" },
-  { id: "THEMES", label: "🖼️ Themes" },
-  { id: "BORDERS", label: "🔲 Borders" },
-  { id: "TITLES", label: "🏷️ Titles & Fonts" },
+  { id: "ALL", label: "All" },
+  { id: "THEMES", label: "Themes" },
+  { id: "BORDERS", label: "Borders" },
+  { id: "TITLES", label: "Titles & Fonts" },
 ];
 
-// 1. Tambahkan hirarki/urutan Rarity di sini
-const RARITY_ORDER = {
-  SSR: 1,
-  SR: 2,
-  R: 3,
+const RARITY_ORDER = { SSR: 1, SR: 2, R: 3 };
+const RARITY_STYLE = {
+  R: { badge: "bg-sky-100 text-sky-700", accent: "border-t-sky-400" },
+  SR: { badge: "bg-purple-100 text-purple-700", accent: "border-t-purple-400" },
+  SSR: { badge: "bg-amber-100 text-amber-700", accent: "border-t-amber-400" },
 };
 
 const ItemIndex = ({ userData, onClose }) => {
   const [activeCategory, setActiveCategory] = useState("ALL");
+  const dialogRef = useRef(null);
 
-  const checkIsOwned = (itemId) => {
-    const userInv = Array.isArray(userData?.inventory)
-      ? userData.inventory
-      : [];
-    return userInv.some((item) => item === itemId || item?.id === itemId);
-  };
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
-  const ownedCount = MASTER_ITEMS.filter((i) => checkIsOwned(i.id)).length;
-
-  // 2. Filter item lalu urutkan berdasarkan RARITY_ORDER (SSR -> SR -> R)
-  const filteredItems =
-    activeCategory === "ALL"
-      ? MASTER_ITEMS
-      : MASTER_ITEMS.filter((i) => i.category === activeCategory);
-
-  const visibleItems = [...filteredItems].sort(
-    (a, b) => (RARITY_ORDER[a.rarity] || 99) - (RARITY_ORDER[b.rarity] || 99),
-  );
+  const inventory = Array.isArray(userData?.inventory) ? userData.inventory : [];
+  const ownedIds = new Set(inventory.map((item) => item?.id ?? item));
+  const ownedCount = MASTER_ITEMS.filter((item) => ownedIds.has(item.id)).length;
+  const visibleItems = MASTER_ITEMS.filter(
+    (item) => activeCategory === "ALL" || item.category === activeCategory,
+  ).sort((a, b) => RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity]);
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
-      <div className="bg-slate-900 border-2 border-slate-700 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-        {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-950/60">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="item-index-title"
+      aria-describedby="item-index-count"
+      onCancel={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-hidden rounded-lg border border-gray-200 bg-white p-0 text-gray-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+    >
+      <div className="flex max-h-[85dvh] flex-col">
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-gray-200 px-4 py-4 sm:px-6">
           <div>
-            <h2 className="text-xl font-black text-amber-400 tracking-wider flex items-center gap-2">
-              📚 ITEM COLLECTION INDEX
+            <h2 id="item-index-title" className="text-xl font-black text-[#1e720f]">
+              Item Index
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {ownedCount} / {MASTER_ITEMS.length} Unlocked
+            <p id="item-index-count" className="mt-0.5 text-xs text-gray-500">
+              {ownedCount} / {MASTER_ITEMS.length} unlocked
             </p>
           </div>
           <button
             type="button"
+            aria-label="Close Item Index"
             onClick={onClose}
-            className="text-slate-400 hover:text-white text-2xl font-bold p-2 rounded-lg hover:bg-slate-800 transition-colors"
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-xl font-bold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-[#1e720f]"
           >
-            ✕
+            <span aria-hidden="true">&times;</span>
           </button>
-        </div>
+        </header>
 
-        {/* Tab Kategori */}
-        <div className="flex gap-1 p-2 border-b border-slate-800 bg-slate-950/40 overflow-x-auto">
-          {CATEGORIES.map((cat) => (
+        <div
+          role="group"
+          aria-label="Item categories"
+          className="flex shrink-0 gap-5 overflow-x-auto border-b border-gray-200 bg-gray-50 px-4 sm:gap-6 sm:px-6"
+        >
+          {CATEGORIES.map((category) => (
             <button
-              key={cat.id}
+              key={category.id}
               type="button"
-              onClick={() => setActiveCategory(cat.id)}
-              className={`shrink-0 px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-                activeCategory === cat.id
-                  ? "bg-indigo-600 text-white shadow-md"
-                  : "text-slate-400 hover:text-white hover:bg-slate-800"
+              aria-pressed={activeCategory === category.id}
+              onClick={() => setActiveCategory(category.id)}
+              className={`shrink-0 cursor-pointer whitespace-nowrap border-b-4 px-0.5 pt-3 pb-2 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1e720f] ${
+                activeCategory === category.id
+                  ? "border-[#1e720f] text-[#1e720f]"
+                  : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
               }`}
             >
-              {cat.label}
+              {category.label}
             </button>
           ))}
         </div>
 
-        {/* List Items Grid */}
-        <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {visibleItems.map((item) => {
-            const isOwned = checkIsOwned(item.id);
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+            {visibleItems.map((item) => {
+              const isOwned = ownedIds.has(item.id);
+              const rarity = RARITY_STYLE[item.rarity];
 
-            const rarityColors = {
-              SSR: isOwned
-                ? "text-yellow-400 border-yellow-500/50 bg-yellow-500/10"
-                : "",
-              SR: isOwned
-                ? "text-purple-400 border-purple-500/50 bg-purple-500/10"
-                : "",
-              R: isOwned
-                ? "text-blue-400 border-blue-500/50 bg-blue-500/10"
-                : "",
-            };
-
-            return (
-              <div
-                key={item.id}
-                className={`p-4 rounded-xl border-2 flex flex-col gap-2 transition-all ${
-                  isOwned
-                    ? rarityColors[item.rarity]
-                    : "bg-slate-800/40 border-slate-700/60 grayscale opacity-60"
-                }`}
-              >
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`text-[10px] font-black px-2 py-0.5 rounded ${
-                        isOwned
-                          ? "bg-slate-950 shadow-sm"
-                          : "bg-slate-800 text-slate-500"
-                      }`}
-                    >
-                      {item.rarity}
-                    </span>
-                    {item.limited && (
-                      <span className="text-[9px] font-black px-2 py-0.5 rounded bg-red-500/10 text-red-400 border border-red-500/30">
-                        LIMITED
-                      </span>
-                    )}
-                    {item.shopOnly && (
-                      <span className="text-[9px] font-black px-2 py-0.5 rounded bg-fuchsia-500/10 text-fuchsia-400 border border-fuchsia-500/30">
-                        SHOP EXCLUSIVE
-                      </span>
-                    )}
-                  </div>
-                  {!isOwned ? (
-                    <span className="text-slate-500 text-xs font-semibold shrink-0">
-                      🔒 Locked
-                    </span>
-                  ) : (
-                    <span className="text-emerald-400 text-xs font-semibold shrink-0">
-                      ✔️ Owned
-                    </span>
-                  )}
-                </div>
-
-                <h3
-                  className={`font-bold text-sm ${isOwned ? "text-white" : "text-slate-400"}`}
+              return (
+                <li
+                  key={item.id}
+                  className={`flex flex-col gap-2 rounded-xl border border-t-4 border-gray-200 p-4 ${
+                    isOwned ? `bg-white shadow-sm ${rarity.accent}` : "border-t-gray-300 bg-gray-50"
+                  }`}
                 >
-                  {isOwned ? item.name : "???"}
-                </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-black ${rarity.badge}`}>
+                        {item.rarity}
+                      </span>
+                      {item.limited && (
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Limited
+                        </span>
+                      )}
+                      {item.shopOnly && (
+                        <span className="rounded bg-fuchsia-50 px-2 py-0.5 text-[10px] font-bold text-fuchsia-700">
+                          Shop Exclusive
+                        </span>
+                      )}
+                    </div>
+                    <span className={`text-xs font-bold ${isOwned ? "text-[#1e720f]" : "text-gray-500"}`}>
+                      {isOwned ? "Owned" : "Locked"}
+                    </span>
+                  </div>
 
-                <p className="text-xs text-slate-400 line-clamp-2">
-                  {isOwned
-                    ? item.desc
-                    : item.shopOnly
-                      ? "Dapatkan item ini dari Shop menggunakan Shards."
-                      : item.limited
-                        ? "Dapatkan item ini dari Limited Banner."
-                        : "Dapatkan item ini dari gacha banner untuk membuka koleksi."}
-                </p>
-              </div>
-            );
-          })}
+                  <h3 className={`text-sm font-bold ${isOwned ? "text-gray-900" : "text-gray-600"}`}>
+                    {isOwned ? item.name : "???"}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-gray-600">
+                    {isOwned
+                      ? item.desc
+                      : item.shopOnly
+                        ? "Dapatkan item ini dari Shop menggunakan Shards."
+                        : item.limited
+                          ? "Dapatkan item ini dari Limited Banner."
+                          : "Dapatkan item ini dari gacha banner untuk membuka koleksi."}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };
 

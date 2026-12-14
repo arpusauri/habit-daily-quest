@@ -199,7 +199,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                   {leaderboard.map((player, index) => (
                     <div
                       key={player.id || index}
-                      onClick={() => onViewPlayer && onViewPlayer(player.id)}
+                      onClick={() => onViewPlayer && onViewPlayer(player.id, player.player_rank, tab)}
                       className={`flex items-center justify-between p-3 border rounded-lg hover:border-[#51b330] hover:bg-green-50/50 cursor-pointer transition-all ${
                         player.id === currentUserId
                           ? "bg-green-50/30 border-[#51b330]"

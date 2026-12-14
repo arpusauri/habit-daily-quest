@@ -3,7 +3,6 @@ import React, { useState, useEffect, useEffectEvent, useRef, useCallback } from 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 
-import UserProfile from "./components/UserProfileSection";
 import QuestSection from "./components/QuestSection";
 import Inventory from "./components/InventorySection";
 import ItemIndex from "./components/ItemIndex";
@@ -18,6 +17,7 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
+import { getAchievements } from "./components/achievements";
 import ShowcaseModal from "./components/ShowcaseModal";
 import NotificationOverlay from "./components/NotificationOverlay";
 import LoadingScreen from "./components/LoadingScreen"
@@ -47,7 +47,23 @@ const HamburgerIcon = (props) => (
   </svg>
 );
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const GACHA_ANIMATION_MS = { rolling: 3200, ssr: 1750 };
+// Each tick marks a card crossing the center, from the opening burst to the final glide.
+const GACHA_TICK_TIMES_MS = [140, 235, 315, 395, 480, 580, 710, 875, 1090, 1410, 1930, 2880];
+
+function waitForGachaAnimation(duration, signal) {
+  if (signal.aborted) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, duration);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
 
 const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -73,18 +89,15 @@ const POOL_ITEMS = [
   { name: "Golden Name Tag", rarity: "SR" },
   { name: "Starforge Celestial Theme", rarity: "SSR" },
   { name: "Notepad Theme", rarity: "SSR" },
-  { name: "Cyan Border", rarity: "R" },
-  { name: "Pink Text Font", rarity: "R" },
-  { name: "Obsidian Dark Theme", rarity: "SR" },
-  { name: "Golden Name Tag", rarity: "SR" },
 ];
 
 function App() {
   const [notifications, setNotifications] = useState([]);
 
+  const nextNotificationId = useRef(0);
   const addNotification = useCallback(
     (title, message, type = "success", duration = 3000) => {
-      const id = Date.now();
+      const id = ++nextNotificationId.current;
       const notification = { id, title, message, type };
       setNotifications((prev) => [...prev, notification]);
       if (duration > 0) {
@@ -130,12 +143,12 @@ function App() {
   });
 
   const [habits, setHabits] = useState([]);
-  const [overlayVisible, setOverlayVisible] = useState(false);
+  const [gachaPhase, setGachaPhase] = useState(null);
+  const [gachaPreviewItems, setGachaPreviewItems] = useState(POOL_ITEMS);
   const [gachaResult, setGachaResult] = useState(null);
   const [newHabitName, setNewHabitName] = useState("");
   const [selectedRarityFilter, setSelectedRarityFilter] = useState("ALL");
-  const [isRolling, setIsRolling] = useState(false);
-  const [currentRollItem, setCurrentRollItem] = useState("???");
+  const isRolling = gachaPhase !== null && gachaPhase !== "result";
   const [showItemIndex, setShowItemIndex] = useState(false);
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -150,13 +163,10 @@ function App() {
     return "login";
   });
 
-  const rollIntervalRef = useRef(null);
-  const rollTimeoutRef = useRef(null);
-  const skipRef = useRef(false);
+  const gachaAnimationRef = useRef(null);
   const deletedHabitRef = useRef(null);
   const [showBanner, setShowBanner] = useState(false);
-  const [isRevealing, setIsRevealing] = useState(false);
-  const [showShowcase, setShowShowcase] = useState(false);
+  const [profileView, setProfileView] = useState(null);
   const [viewingPlayer, setViewingPlayer] = useState(null);
   const playerRequestRef = useRef(null);
   const [activeTab, setActiveTab] = useState("quests");
@@ -208,12 +218,82 @@ function App() {
     });
   }, [accessToken]);
 
-  const readDashboard = useEffectEvent(async (signal) => {
+  const loadDashboard = useCallback(async (signal) => {
     const response = await authFetch(`${API_URL}/api/dashboard`, { signal });
     if (!response.ok) throw new Error("Could not load dashboard.");
     return response.json();
-  });
+  }, [authFetch]);
+  const readDashboard = useEffectEvent(loadDashboard);
 
+  // Action responses omit lifetime stats. Keep them available while refreshing.
+  const announceAchievements = (records) => {
+    if (!records?.length) return;
+    const names = getAchievements({ achievements: records }).filter(b => b.unlocked).map(b => b.name);
+    if (names.length) showSuccess("Achievements", "Unlocked: " + names.join(", "), 4500);
+  };
+
+  const applyPlayerUpdate = (user, action) => {
+    if (action !== "pull") announceAchievements(user.newAchievements);
+    setUserData(previous => {
+      if (previous.id !== user.id) return previous;
+      return {
+        ...previous,
+        totalQuestsCompleted: (previous.totalQuestsCompleted ?? 0) + Number(action === "quest"),
+        totalPulls: (previous.totalPulls ?? 0) + Number(action === "pull"),
+        cosmeticsCount: user.inventory ? new Set(user.inventory).size : previous.cosmeticsCount,
+        achievements: previous.achievements?.concat(user.newAchievements ?? []),
+        ...user,
+        refreshProfile: true,
+      };
+    });
+  };
+
+  useEffect(() => {
+    if (!profileView || !userData.refreshProfile) return;
+    const request = new AbortController();
+    loadDashboard(request.signal).then(({ user }) => {
+      if (request.signal.aborted || user.id !== userData.id) return;
+      setUserData(current => current === userData ? {
+        ...current,
+        totalQuestsCompleted: user.totalQuestsCompleted,
+        activeDays: user.activeDays,
+        totalPulls: user.totalPulls,
+        cosmeticsCount: user.cosmeticsCount,
+        leaderboardRank: user.leaderboardRank,
+        achievements: user.achievements,
+        equipped_badge: user.equipped_badge,
+        refreshProfile: false,
+      } : current);
+    }).catch(error => {
+      if (!request.signal.aborted) console.warn("Profile refresh failed", error);
+    });
+    return () => request.abort();
+  }, [profileView, userData, loadDashboard]);
+
+  const updateAchievement = async (id, action) => {
+    const response = await authFetch(`${API_URL}/api/achievements/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) {
+      if (response.status === 409) {
+        setUserData(prev => ({ ...prev, refreshProfile: true }));
+      }
+      throw new Error(data.error || "Could not update achievement.");
+    }
+    setUserData(prev => {
+      if (prev.id !== userData.id) return prev;
+      if (action !== "claim") return { ...prev, equipped_badge: data.equipped_badge };
+      return {
+        ...prev,
+        gems: data.gems,
+        shards: data.shards,
+        achievements: prev.achievements.map(row =>
+          row.id === id ? { ...row, claimedAt: data.claimedAt } : row
+        ),
+      };
+    });
+  };
+
+  const announceDashboardUnlocks = useEffectEvent(announceAchievements);
   const accountId = session?.user?.id;
   useEffect(() => {
     if (!accountId) return;
@@ -226,6 +306,7 @@ function App() {
       try {
         const { user, habits, nextQuestResetAt } = await readDashboard(request.signal);
         if (request.signal.aborted) return;
+        announceDashboardUnlocks(user.newAchievements);
         setUserData(user);
         setHabits(habits);
         if (initialized) setActivityTrigger((previous) => previous + 1);
@@ -281,7 +362,7 @@ function App() {
             });
           return;
         }
-        setUserData(data.user);
+        applyPlayerUpdate(data.user, "quest");
         setHabits(data.habits);
         setActivityTrigger((prev) => prev + 1);
         playSound("complete");
@@ -339,118 +420,103 @@ function App() {
       });
   };
 
-  const rollGacha = async (options = {}) => {
-    const {
-      endpoint = "/api/gacha/pull",
-      requireGems = true,
-      body = {},
-      featuredItemName,
-    } = options;
+  const skipRoll = () => {
+    gachaAnimationRef.current?.abort();
+    setGachaPhase((phase) =>
+      phase === "rolling" || phase === "waiting" ? "skipped" : phase,
+    );
+  };
 
+  const rollGacha = async ({
+    endpoint = "/api/gacha/pull",
+    requireGems = true,
+    body = {},
+    featuredItemName,
+  } = {}) => {
+    if (gachaAnimationRef.current || gachaPhase === "result") return;
     if (requireGems && userData.gems < 50) {
-      alert("Gems tidak cukup! Selesaikan quest dulu.");
+      showWarning("Gacha", "Gems tidak cukup! Selesaikan quest dulu.", 3000);
       return;
     }
 
-    skipRef.current = false;
-    setGachaResult(null);
-    setCurrentRollItem({ name: "???", rarity: null });
-    setIsRolling(true);
-    setIsRevealing(false);
-    setOverlayVisible(true);
-    playSound("pull_click");
+    const animation = new AbortController();
+    const { signal } = animation;
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onMotionChange = (event) => {
+      if (event.matches) skipRoll();
+    };
 
-    try {
-      const fetchPromise = authFetch(`${API_URL}${endpoint}`, {
+    gachaAnimationRef.current = animation;
+    motionPreference.addEventListener("change", onMotionChange);
+    if (motionPreference.matches) animation.abort();
+
+    setGachaResult(null);
+    setGachaPreviewItems(
+      featuredItemName && !POOL_ITEMS.some((item) => item.name === featuredItemName)
+        ? [{ name: featuredItemName, rarity: "SSR" }, ...POOL_ITEMS]
+        : POOL_ITEMS,
+    );
+    setGachaPhase(signal.aborted ? "skipped" : "rolling");
+    playSound("pull_click");
+    if (!signal.aborted) {
+      const tickTimers = GACHA_TICK_TIMES_MS.map((delay) =>
+        setTimeout(() => playSound("gacha_tick"), delay),
+      );
+      signal.addEventListener("abort", () => tickTimers.forEach(clearTimeout), { once: true });
+    }
+
+    // Skip only interrupts the animation. One request still settles the pull.
+    const requestPull = async () => {
+      const response = await authFetch(`${API_URL}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }).then((res) => res.json());
-
-      let delay = 30;
-      const animationPool = featuredItemName
-        ? [...POOL_ITEMS, { name: featuredItemName, rarity: "SSR" }]
-        : POOL_ITEMS;
-
-      for (let i = 0; i < 30; i++) {
-        if (skipRef.current) break;
-
-        setCurrentRollItem(animationPool[i % animationPool.length]);
-        playSound("gacha_tick");
-        await sleep(delay);
-        if (i > 20) delay += 55;
-        else delay += 4;
-      }
-
-      if (skipRef.current) {
-        setIsRevealing(true);
-      }
-
-      const data = await fetchPromise;
-      setIsRevealing(false);
-
-      if (data.error) {
-        setIsRolling(false);
-        setOverlayVisible(false);
-        alert(data.error);
-        return;
-      }
-
-      const resultItem = data.pulledItem;
-      const resultName =
-        ITEM_NAME_MAP[resultItem?.id] || resultItem?.name || "???";
-      const resultDisplay = { name: resultName, rarity: resultItem?.rarity };
-
-      if (!skipRef.current) {
-        const isPityOrSSR = data.isPityReward || resultItem?.rarity === "SSR";
-
-        if (isPityOrSSR) {
-          setCurrentRollItem(resultDisplay);
-          await sleep(400);
-        } else {
-          for (let i = 0; i < 6; i++) {
-            if (skipRef.current) break;
-
-            setCurrentRollItem(
-              i % 2 === 0
-                ? animationPool[i % animationPool.length]
-                : resultDisplay,
-            );
-            playSound("gacha_tick");
-            await sleep(300 + i * 100);
-          }
-
-          if (!skipRef.current) {
-            setCurrentRollItem(resultDisplay);
-            await sleep(100);
-          }
-        }
-      }
-
-      setCurrentRollItem(resultDisplay);
-      setGachaResult({
-        ...resultItem,
-        isDuplicate: data.isDuplicate,
-        shardsEarned: data.shardsEarned,
-        isPityReward: data.isPityReward,
-        bannerResult: data.bannerResult,
       });
-      setUserData(data.user);
-      setIsRolling(false);
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.pulledItem || !data.user) {
+        throw new Error(data?.error || "Could not complete the pull.");
+      }
+      const { pulledItem, user, bannerResult, isPityReward, isDuplicate, shardsEarned } = data;
+      const result = {
+        ...pulledItem,
+        newAchievements: user.newAchievements,
+        name: ITEM_NAME_MAP[pulledItem.id] || pulledItem.name || pulledItem.id,
+        bannerResult,
+        isPityReward,
+        isDuplicate,
+        shardsEarned,
+      };
+      setGachaResult(result);
+      return { result, user };
+    };
 
-      if (resultItem?.rarity === "SSR") playSound("ssr_drop");
-      else playSound("complete");
-    } catch (err) {
-      console.error("Error Gacha:", err);
-      setIsRolling(false);
-      setIsRevealing(false);
-      setOverlayVisible(false);
+    try {
+      const [{ result, user }] = await Promise.all([
+        requestPull(),
+        waitForGachaAnimation(GACHA_ANIMATION_MS.rolling, signal).then(() => {
+          if (gachaAnimationRef.current === animation && !signal.aborted) {
+            setGachaPhase("waiting");
+          }
+        }),
+      ]);
+
+      applyPlayerUpdate(user, "pull");
+
+      if (result.rarity === "SSR" && !signal.aborted) {
+        setGachaPhase("ssr");
+        await waitForGachaAnimation(GACHA_ANIMATION_MS.ssr, signal);
+      }
+
+      setGachaPhase("result");
+      playSound(result.rarity === "SSR" ? "ssr_drop" : "complete");
+    } catch (error) {
+      setGachaPhase(null);
+      showWarning("Pull failed", error.message || "Could not complete the pull.", 3000);
+    } finally {
+      gachaAnimationRef.current = null;
+      animation.abort();
+      motionPreference.removeEventListener("change", onMotionChange);
     }
-  };
-
-  const closeOverlay = () => {
-    setOverlayVisible(false);
-    setGachaResult(null);
   };
 
   const addHabit = (e) => {
@@ -658,26 +724,6 @@ function App() {
     return "text-gray-900 font-bold";
   };
 
-  // ── PREPARE SHOWCASE DATA & COSMETICS ──────────────────────────────────
-  const currentStreak =
-    habits.length > 0 ? Math.max(...habits.map((h) => h.streak || 0)) : 0;
-
-  const completedToday = habits.filter((h) => h.is_completed).length;
-
-  // SESUDAH
-  const showcaseUserData = {
-    ...userData,
-    id: userData?.id || "0000",
-    username: userData?.username || "Player",
-    streak: currentStreak,
-  };
-
-  const equippedCosmetics = {
-    theme: userData?.equipped_theme,
-    border: userData?.equipped_border,
-    title: userData?.equipped_font,
-  };
-
   // ── AUTH GUARD ────────────────────────────────────────────────────────────
   if (authLoading) return <LoadingScreen />;
 
@@ -722,15 +768,13 @@ function App() {
   if (dataLoading) return <LoadingScreen />;
 
   const closeGachaOverlay = () => {
+    announceAchievements(gachaResult?.newAchievements);
+    setGachaPhase(null);
     setGachaResult(null);
-    setIsRolling(false);
   };
 
-  const skipRoll = () => {
-    skipRef.current = true;
-  };
-
-  const handleViewPlayer = async (playerId) => {
+  const handleViewPlayer = async (playerId, rank, board) => {
+    setViewingPlayer({ id: playerId, loading: true });
     playerRequestRef.current?.abort();
     const request = new AbortController();
     playerRequestRef.current = request;
@@ -741,9 +785,12 @@ function App() {
       );
       if (!response.ok) throw new Error("Could not load player showcase.");
       const { player } = await response.json();
-      if (!request.signal.aborted) setViewingPlayer(player);
+      if (!request.signal.aborted) setViewingPlayer({ ...player, leaderboardRank: rank, board });
     } catch (error) {
-      if (!request.signal.aborted) showWarning("Error", error.message, 3000);
+      if (!request.signal.aborted) {
+        setViewingPlayer(null);
+        showWarning("Error", error.message, 3000);
+      }
     } finally {
       if (playerRequestRef.current === request) playerRequestRef.current = null;
     }
@@ -754,11 +801,6 @@ function App() {
     setViewingPlayer(null);
   };
 
-  const viewingPlayerCosmetics = viewingPlayer && {
-    theme: viewingPlayer.equipped_theme,
-    border: viewingPlayer.equipped_border,
-    title: viewingPlayer.equipped_font,
-  };
 
   return (
     <div className="w-full min-h-screen bg-white flex flex-col justify-between">
@@ -948,6 +990,16 @@ function App() {
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
+                          setProfileView("achievements");
+                        }}
+                        className="w-full cursor-pointer px-4 py-2.5 text-left text-sm font-bold text-[#1e720f] hover:bg-green-50"
+                      >
+                        Achievements
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
                         }}
                         className="w-full text-left px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#7ad950]/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
@@ -982,8 +1034,8 @@ function App() {
                 {/* Avatar — buka Player Card */}
                 <button
                   type="button"
-                  onClick={() => setShowShowcase(true)}
-                  title="Lihat Player Card"
+                  onClick={() => setProfileView("profile")}
+                  title="Player card" aria-label="Open player card"
                   className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-md bg-gradient-to-br from-purple-500 to-indigo-600 border border-purple-400/60 flex flex-col items-center justify-center shrink-0 shadow-[0_0_8px_rgba(168,85,247,0.4)]">
@@ -1128,7 +1180,7 @@ function App() {
                 apiUrl={API_URL}
                 authFetch={authFetch}
                 userData={userData}
-                onRedeemSuccess={(updatedUser) => setUserData(updatedUser)}
+                onRedeemSuccess={(updatedUser) => applyPlayerUpdate(updatedUser, "shop")}
                 onBuyTicket={() => {
                   rollGacha({
                     endpoint: "/api/shop/buy-ticket",
@@ -1147,10 +1199,8 @@ function App() {
       <NotificationOverlay notifications={notifications} />
       {viewingPlayer && (
         <ShowcaseModal
-          isOpen={!!viewingPlayer}
           onClose={closeViewingPlayer}
           userData={viewingPlayer}
-          equippedCosmetics={viewingPlayerCosmetics}
         />
       )}
       <BannerOverlay
@@ -1167,24 +1217,25 @@ function App() {
           onClose={() => setShowItemIndex(false)}
         />
       )}
-      <ShowcaseModal
-        isOpen={showShowcase}
-        onClose={() => setShowShowcase(false)}
-        userData={userData}
-        equippedCosmetics={{
-          theme: userData?.equipped_theme,
-          border: userData?.equipped_border,
-          title: userData?.equipped_font,
-        }}
-      />
-      <GachaOverlay
-        isRolling={isRolling}
-        isRevealing={isRevealing}
-        currentRollItem={currentRollItem}
-        gachaResult={gachaResult}
-        closeOverlay={closeGachaOverlay}
-        skipRoll={skipRoll}
-      />
+      {profileView && (
+        <ShowcaseModal
+          onClose={() => setProfileView(null)}
+          userData={userData}
+          onAchievement={updateAchievement}
+          initialTab={profileView === "achievements" ? 1 : 0}
+        />
+      )}
+      {gachaPhase && (
+        <GachaOverlay
+          phase={gachaPhase}
+          animationMs={GACHA_ANIMATION_MS[gachaPhase]}
+          previewItems={gachaPreviewItems}
+          tickTimes={GACHA_TICK_TIMES_MS}
+          result={gachaResult}
+          onClose={closeGachaOverlay}
+          onSkip={skipRoll}
+        />
+      )}
       <Analytics />
       <SpeedInsights />
     </div>

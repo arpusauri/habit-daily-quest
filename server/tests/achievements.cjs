@@ -1,0 +1,166 @@
+// From the repository root, install the isolated database runtime with
+// npm install --prefix server --no-save --package-lock=false @electric-sql/pglite
+// Then run node server/tests/achievements.cjs. No external database or auth is used.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const vm=require("node:vm");
+const path=require("node:path");
+const {createRequire}=require("node:module");
+const fromServer=createRequire(path.resolve("server/server.js"));
+const {PGlite}=require("@electric-sql/pglite");
+const db=new PGlite();
+let listener;
+const fixture=`
+CREATE ROLE anon;
+CREATE ROLE authenticated;
+CREATE ROLE service_role BYPASSRLS;
+CREATE ROLE rls_extra_reader;
+
+CREATE TABLE public.users (
+  id serial PRIMARY KEY, username varchar(50) NOT NULL UNIQUE, gems integer DEFAULT 0,
+  last_login date DEFAULT CURRENT_DATE, equipped_border varchar(50), equipped_font varchar(50),
+  equipped_theme varchar(50), level integer DEFAULT 1, exp integer DEFAULT 0, last_reset varchar(50),
+  supabase_uid uuid UNIQUE, shards integer DEFAULT 0, streak_shield integer DEFAULT 0,
+  standard_pity integer DEFAULT 0, limited_pity integer DEFAULT 0, limited_guaranteed boolean DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(), role varchar(20) NOT NULL DEFAULT 'user'
+);
+CREATE INDEX idx_users_supabase_uid ON public.users(supabase_uid);
+CREATE TABLE public.habits (
+  id serial PRIMARY KEY, user_id integer REFERENCES users(id), name varchar(255) NOT NULL,
+  is_completed boolean DEFAULT false, streak integer DEFAULT 0, user_supabase_uid uuid,
+  completed_at timestamp, sort_order integer
+);
+CREATE INDEX idx_habits_supabase_uid ON public.habits(user_supabase_uid);
+CREATE TABLE public.daily_activity (
+  id serial PRIMARY KEY, user_id text NOT NULL, activity_date date NOT NULL DEFAULT CURRENT_DATE,
+  completed_count integer DEFAULT 1, UNIQUE(user_id, activity_date)
+);
+CREATE TABLE public.inventory (
+  id serial PRIMARY KEY, user_id integer REFERENCES users(id), item_id varchar(50) NOT NULL
+);
+CREATE TABLE public.gacha_history (
+  id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id varchar(50) NOT NULL, item_name varchar(100), rarity varchar(10), banner_type varchar(20) DEFAULT 'standard',
+  pulled_at timestamp DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE INDEX idx_gacha_history_user_id ON public.gacha_history(user_id);
+CREATE TABLE public.limited_banners (
+  id serial PRIMARY KEY, name varchar(100) NOT NULL, rate_up_item_id varchar(50) NOT NULL,
+  start_date timestamp NOT NULL, end_date timestamp NOT NULL,
+  is_active boolean DEFAULT true, created_at timestamp DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_limited_banners_active ON public.limited_banners(is_active, start_date, end_date);
+GRANT ALL ON users, habits, daily_activity, inventory, gacha_history, limited_banners TO anon, authenticated, service_role;
+GRANT SELECT (role) ON users TO PUBLIC;
+GRANT INSERT (gems) ON users TO anon;
+GRANT UPDATE (name) ON habits TO authenticated;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE daily_activity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inventory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gacha_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE limited_banners ENABLE ROW LEVEL SECURITY;
+CREATE POLICY read_users ON users FOR SELECT TO authenticated USING (true);
+CREATE POLICY read_habits ON habits FOR SELECT TO authenticated USING (true);
+CREATE POLICY read_daily_activity ON daily_activity FOR SELECT TO authenticated USING (true);
+CREATE POLICY read_inventory ON inventory FOR SELECT TO authenticated USING (true);
+CREATE POLICY read_gacha_history ON gacha_history FOR SELECT TO authenticated USING (true);
+
+INSERT INTO users (id, username, level, exp, last_login, created_at, equipped_theme, equipped_border, equipped_font, gems, role, supabase_uid)
+SELECT i, CASE i WHEN 2 THEN 'O''Brien' WHEN 3 THEN '100% Hero' ELSE 'Player ' || i END,
+       CASE WHEN i <= 2 THEN 20 ELSE i END, CASE WHEN i <= 2 THEN 30 ELSE 10 END,
+       DATE '2026-12-01', TIMESTAMPTZ '2026-01-01 UTC', 'theme', 'border', 'font',
+       1000, 'user', ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid
+FROM generate_series(1, 13) i;
+INSERT INTO habits (user_id, streak, name) VALUES (2, 7, 'private habit'), (2, 2, 'second habit'), (3, 11, 'another user');
+INSERT INTO daily_activity (user_id, activity_date, completed_count)
+VALUES ('2', DATE '2026-01-01', 3), ('2', DATE '2026-01-02', 4), ('2', CURRENT_DATE, NULL), ('3', CURRENT_DATE, 99);
+INSERT INTO inventory (user_id, item_id) VALUES (2, 'private-item-a'), (2, 'private-item-b'), (3, 'other-item');
+INSERT INTO gacha_history (user_id, item_id, item_name) VALUES (2, 'a', 'A'), (2, 'b', 'B'), (2, 'c', 'C'), (3, 'd', 'D');
+
+`;
+const migration = fs.readFileSync("server/migrations/20261214_restrict_game_table_access.sql","utf8");
+const errors=[];
+function startApi() {
+  class Pool{
+    async query(sql,params) { return db.query(sql,params); }
+    connect(callback){ if(callback) return callback(null,null,()=>{}); return Promise.resolve({query: (sql, params)=>db.query(sql, params), release(){}}); }
+  }
+  const moduleRef={exports:null};
+  vm.runInNewContext(fs.readFileSync("server/server.js","utf8"),{
+    require(name){
+      switch(name){
+        case "pg": return {Pool};
+        case "dotenv": return {config(){}};
+        case "@supabase/supabase-js":
+          return {createClient:()=>({auth:{getUser:async token=>({
+            data:{user:token==="player-two" ? {id:"00000000-0000-4000-8000-000000000002"} : null}
+          })}})};
+        default: return fromServer(name);
+      }
+    },
+    module:moduleRef,
+    process:{env:{NODE_ENV:"production",VERCEL:"1",SUPABASE_URL:"fixture",SUPABASE_ANON_KEY:"fixture",SUPABASE_SERVICE_ROLE_KEY:"fixture"}},
+    console:{log(){},error(...args){errors.push(args);}},
+  },{filename:"server/server.js"});
+  listener=moduleRef.exports.listen(0,"127.0.0.1");
+  return new Promise((resolve,reject)=>{
+    listener.once("listening",()=>resolve("http://127.0.0.1:"+listener.address().port));
+    listener.once("error",reject);
+  });
+}
+async function verify() {
+  await db.exec(fixture);
+  await db.exec(migration);
+  const sql=fs.readFileSync("server/migrations/20261215_achievements.sql","utf8");
+  await db.exec(sql);await db.exec(sql);
+  for(const role of ["anon","authenticated"]){
+    await db.exec("SET ROLE "+role);
+    await assert.rejects(db.query("SELECT * FROM public.player_achievements"),/permission denied/);
+    await assert.rejects(db.query("SELECT * FROM public.record_achievements(2)"),/permission denied/);
+    await db.exec("RESET ROLE");
+  }
+  const base=await startApi();
+  async function api(url,status=200,body,token="player-two"){
+    const r=await fetch(base+url,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const data=await r.json();assert.equal(r.status,status,JSON.stringify([data,errors])); return data;
+  }
+  const post=(id,action,status=200)=>api("/api/achievements/"+id+"/"+action,status,{userId:3,gems:1000});
+  const dash=async()=> (await api("/api/dashboard")).user;
+  const {getAchievements} = await import("../../client/src/components/achievements.js");
+  const catalog = await db.query("SELECT id FROM achievement_definitions ORDER BY id");
+  assert.deepEqual(catalog.rows.map(row => row.id).sort(), getAchievements({}).map(b => b.id).sort());
+  const first=await dash();
+  assert.equal(first.achievements.length,5);
+  assert.ok(first.achievements.every(a=>a.unlockedAt===null));assert.equal(first.newAchievements.length,0);
+  await api("/api/achievements/level_5/claim",401,{},"invalid");
+  await post('totalQuestsCompleted_25','equip',409);
+  await post('totalQuestsCompleted_25','claim',409);
+  // Two overlapping requests must yield exactly one payout.
+  const claims = await Promise.all([1, 2].map(() => fetch(base + "/api/achievements/level_5/claim", {
+    method: "POST", headers: { Authorization: "Bearer player-two" },
+  })));
+  assert.deepEqual(claims.map(response => response.status).sort(), [200, 409]);
+  await post("level_5", "claim", 409);
+  assert.equal((await dash()).gems,first.gems+10);
+  await post('level_5','equip');
+  const showcase=(await api("/api/players/2/showcase")).player;
+  assert.equal(showcase.equipped_badge,'level_5');assert.ok(showcase.achievementIds.includes("level_5"));
+  assert.ok(!showcase.achievements);
+  await post('level_5','unequip');
+  await db.exec("UPDATE users SET shards=NULL WHERE id=2; UPDATE daily_activity SET completed_count=21 WHERE user_id='2' AND activity_date='2026-01-01'");
+  await post("totalPulls_1","claim");
+  assert.equal((await db.query("select shards from users where id=2")).rows[0].shards,10);
+  const quest=await api("/api/habits/1/complete",200,{});
+  assert.ok(quest.user.newAchievements.some(a=>a.id==="totalQuestsCompleted_25" && a.unlockedAt));
+  await db.exec("UPDATE daily_activity SET completed_count=1 WHERE user_id='2'; UPDATE users SET shards=2000 WHERE id=2");
+  assert.ok((await dash()).achievements.some(a=>a.id==="totalQuestsCompleted_25"));
+  await api("/api/shop/redeem",200,{itemId:"r_blue"});
+  await api("/api/gacha/pull",200,{bannerType:"standard"});
+  await api("/api/shop/buy-ticket",200,{});
+  const refreshed=await dash();
+  assert.ok(refreshed.achievements.find(a=>a.id==="level_5").claimedAt);
+  console.log("PASS migration twice, permissions, backfill, claim once, currency, locked badge, equip, public showcase, quest, shop, pull, ticket, persistence");
+
+}
+verify().catch(error=>{console.error(error,errors);process.exitCode=1;}).finally(async()=>{listener?.close();await db.close();});
