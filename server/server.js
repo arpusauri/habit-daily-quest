@@ -1160,45 +1160,56 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
 });
 
 app.post("/api/habits", authenticateUser, async (req, res) => {
+  const { name, weekdays = allDays, category = "General" } = req.body ?? {};
+  if (!categories.has(category)) return res.status(400).json({error:"Invalid category."});
+  if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
+  const userId = req.userId;
+
+  if (typeof name !== "string" || !name.trim()) {
+    return res.status(400).json({ error: "Habit name cannot be empty!" });
+  }
+
+  if (name.trim().length > 255) {
+    return res
+      .status(400)
+      .json({ error: "Nama habit maksimal 255 karakter!" });
+  }
+
+  const client = await pool.connect();
   try {
-    const { name, weekdays = allDays, category = "General" } = req.body ?? {};
-    if (!categories.has(category)) return res.status(400).json({error:"Invalid category."});
-    if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
-    const userId = req.userId;
-
-    if (typeof name !== "string" || !name.trim()) {
-      return res.status(400).json({ error: "Habit name cannot be empty!" });
-    }
-
-    if (name.trim().length > 255) {
-      return res
-        .status(400)
-        .json({ error: "Nama habit maksimal 255 karakter!" });
-    }
-
-    const maxOrderResult = await pool.query(
-      "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM habits WHERE user_id = $1",
-      [userId],
+    await client.query("BEGIN");
+    // Serialize submissions per player so a retry sees the first committed quest.
+    await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+    const existing = await client.query(
+      `SELECT * FROM habits WHERE user_id=$1 AND NOT archived AND name=$2 AND category=$3
+       AND weekdays @> $4::int[] AND weekdays <@ $4::int[] ORDER BY id LIMIT 1`,
+      [userId, name.trim(), category, weekdays],
     );
-    const nextOrder = maxOrderResult.rows[0].next_order;
-
-    await pool.query(
-      `WITH added AS (
-        INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category)
-        VALUES ($1,$2,false,0,$3,$4,$5) RETURNING id,weekdays
-      ) INSERT INTO habit_schedules(habit_id,since,weekdays) SELECT id,CURRENT_DATE,weekdays FROM added`,
-      [userId, name.trim(), nextOrder, weekdays,category],
-    );
-
-    const updatedHabits = await pool.query(
+    let habit = existing.rows[0];
+    if (!habit) {
+      const inserted = await client.query(
+        `INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category)
+         VALUES ($1,$2,false,0,
+           (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM habits WHERE user_id=$1),
+           $3,$4) RETURNING *`,
+        [userId, name.trim(), weekdays, category],
+      );
+      habit = inserted.rows[0];
+      await recordSchedule(client, habit);
+    }
+    const updatedHabits = await client.query(
       "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
-
-    res.json({ habits: updatedHabits.rows, boss: await weeklyBoss(pool, { id: req.userId }) });
+    const boss = await weeklyBoss(client, { id: userId });
+    await client.query("COMMIT");
+    res.json({ habit, habits: updatedHabits.rows, alreadyExists: !!existing.rows.length, boss });
   } catch (err) {
+    await client.query("ROLLBACK");
     console.error(err.message);
     res.status(500).json({ error: "Server error creating habit" });
+  } finally {
+    client.release();
   }
 });
 

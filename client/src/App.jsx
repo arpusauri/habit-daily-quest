@@ -127,6 +127,7 @@ function App() {
   const [gachaPreviewItems, setGachaPreviewItems] = useState(POOL_ITEMS);
   const [gachaResult, setGachaResult] = useState(null);
   const [newHabitName, setNewHabitName] = useState("");
+  const [creatingHabit, setCreatingHabit] = useState(false);
   const [equipping, setEquipping] = useState(false);
   const isRolling = gachaPhase !== null && gachaPhase !== "result";
   const [showItemIndex, setShowItemIndex] = useState(false);
@@ -377,11 +378,6 @@ function App() {
   }, [accountId]);
 
   const completeHabit = (habitId) => {
-    if (typeof habitId === "string" && habitId.startsWith("temp_")) {
-      showWarning("Saving", "Quest sedang disimpan ke server...", 2000);
-      return;
-    }
-
     const oldLevel = userData.level || 1;
 
     setHabits((prev) =>
@@ -443,10 +439,7 @@ function App() {
     const previousHabits = habits; // snapshot buat revert kalau gagal
     setHabits(reorderedHabits); // optimistic update
 
-    // Filter habit temp (yang belum ke-save/ belum punya id asli dari server)
-    const habitIds = reorderedHabits
-      .map((h) => h.id)
-      .filter((id) => !(typeof id === "string" && id.startsWith("temp_")));
+    const habitIds = reorderedHabits.map(h => h.id);
 
     authFetch(`${API_URL}/api/habits/reorder`, {
       method: "POST",
@@ -598,41 +591,33 @@ function App() {
     }
   };
 
-  const addHabit = (e, weekdays, category) => {
-    e.preventDefault();
-    if (!newHabitName.trim()) return;
+  const addHabit = async (weekdays, category) => {
+    const name = newHabitName.trim();
+    if (!name || creatingHabit) return false;
 
-    const tempId = `temp_${Date.now()}`;
-    const tempHabit = {
-      id: tempId,
-      name: newHabitName,
-      weekdays,
-      category,
-      streak: 0,
-      is_completed: false,
-    };
-    setHabits((prev) => [...prev, tempHabit]);
-    setNewHabitName("");
-
-    authFetch(`${API_URL}/api/habits`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newHabitName, weekdays, category }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) {
-          alert(data.error);
-          setHabits((prev) => prev.filter((h) => h.id !== tempId));
-          return;
-        }
-        setHabits(data.habits);
-        updatePreview(data.boss);
-      })
-      .catch((err) => {
-        console.error("Error adding habit:", err);
-        setHabits((prev) => prev.filter((h) => h.id !== tempId));
+    setCreatingHabit(true);
+    try {
+      const response = await authFetch(`${API_URL}/api/habits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, weekdays, category }),
       });
+      const data = await response.json();
+      if (!response.ok || !data.habit?.id) {
+        throw new Error(data.error || "Could not confirm the save.");
+      }
+      setHabits(previous => previous.some(h => h.id === data.habit.id)
+        ? previous : [...previous, data.habit]);
+      updatePreview(data.boss);
+      setNewHabitName("");
+      if (data.alreadyExists) showWarning("Already on your board", name, 3000);
+      return true;
+    } catch (error) {
+      showWarning("Quest save unconfirmed", error.message || "Please try again.", 4000);
+      return false;
+    } finally {
+      setCreatingHabit(false);
+    }
   };
 
   const archiveHabit = async (id, archived) => {
@@ -1085,6 +1070,7 @@ function App() {
                 newHabitName={newHabitName}
                 setNewHabitName={setNewHabitName}
                 addHabit={addHabit}
+                creatingHabit={creatingHabit}
                 completeHabit={completeHabit}
                 deleteHabit={deleteHabit}
                 archiveHabit={archiveHabit}

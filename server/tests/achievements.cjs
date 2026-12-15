@@ -452,6 +452,19 @@ async function verifyActivity(api) {
   const missed=(await request("activity")).habits[0];
   assert.equal(missed.streak,0);
   assert.equal(missed.best,3);
+
+  const study = await request("habits",200,{name:"Study",category:"Study"});
+  const weekend = await request("habits",200,{name:"Run",category:"Fitness",weekdays:[6,7]});
+  const retry = await request("habits",200,{name:" Run ",category:"Fitness",weekdays:[7,6]});
+  assert.equal(retry.alreadyExists,true);
+  assert.equal(retry.habit.id,weekend.habit.id);
+  const journal = await request("habits",200,{name:"Journal",category:"Personal"});
+  const board = (await request("dashboard")).habits;
+  assert.deepEqual(board.map(h=>h.id),[id,study.habit.id,weekend.habit.id,journal.habit.id]);
+  assert.deepEqual(board[2].weekdays,[6,7]);
+  assert.deepEqual(board[3].weekdays,[1,2,3,4,5,6,7]);
+  const weekday = await request("habits",200,{name:"Run",category:"Fitness",weekdays:[1]});
+  assert.notEqual(weekday.habit.id,weekend.habit.id);
   console.log("PASS private activity, category validation, duplicate prevention, schedule changes, archive and streak records");
 }
 

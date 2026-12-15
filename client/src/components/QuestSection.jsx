@@ -123,6 +123,7 @@ const QuestSection = ({
   newHabitName,
   setNewHabitName,
   addHabit,
+  creatingHabit,
   completeHabit,
   deleteHabit,
   archiveHabit,
@@ -283,35 +284,38 @@ const QuestSection = ({
 
             {/* Add Quest Row */}
             <form
-              onSubmit={event => {
-                addHabit(event, days, category);
-                if (!newHabitName.trim()) return;
-                setStatusFilter(isDue({ weekdays: days }) ? "today" : "all");
+              onSubmit={async event => {
+                event.preventDefault();
+                if (!await addHabit(days, category)) return;
+                setStatusFilter(current => current === "all" || !isDue({ weekdays: days }) ? "all" : "today");
                 setSearchQuery("");
                 setDays(everyDay);
                 setCategory("General");
               }}
-              className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
             >
-              <input
-                type="text"
-                value={newHabitName}
-                onChange={(e) => setNewHabitName(e.target.value)}
-                placeholder="New quest..."
-                maxLength={255}
-                className="flex-1 min-w-0 px-3 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 text-sm font-black text-white transition-all rounded-sm shrink-0 cursor-pointer bg-action hover:bg-action-hover active:scale-95"
+              <fieldset disabled={creatingHabit} aria-busy={creatingHabit}
+                className="min-w-0 grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
               >
-                Add Quest
-              </button>
-              <details className="col-span-full w-full max-w-md">
-                <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)} · {category}</summary>
-                <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>
-                <CategoryPicker value={category} onChange={setCategory} />
-              </details>
+                <input
+                  type="text"
+                  value={newHabitName}
+                  onChange={(e) => setNewHabitName(e.target.value)}
+                  placeholder="New quest..."
+                  maxLength={255}
+                  className="flex-1 min-w-0 px-3 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-black text-white transition-all rounded-sm shrink-0 cursor-pointer bg-action hover:bg-action-hover active:scale-95"
+                >
+                  {creatingHabit ? "Saving..." : "Add Quest"}
+                </button>
+                <details className="col-span-full w-full max-w-md">
+                  <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)} · {category}</summary>
+                  <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>
+                  <CategoryPicker value={category} onChange={setCategory} />
+                </details>
+              </fieldset>
             </form>
 
             {/* Habits List */}
@@ -377,7 +381,7 @@ const QuestSection = ({
                           </>}
                         </p>
                         <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
-                          disabled={saving || String(habit.id).startsWith("temp_")}
+                          disabled={saving}
                           aria-label={`Edit schedule for ${habit.name}`}
                           onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay, category: habit.category ?? "General" })}>
                           {describe(habit.weekdays ?? everyDay)}
@@ -407,7 +411,6 @@ const QuestSection = ({
                           type="button"
                           aria-label={`Delete quest: ${habit.name}`}
                           aria-haspopup="dialog"
-                          disabled={String(habit.id).startsWith("temp_")}
                           onClick={() => setDeleteId(habit.id)}
                           className="p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
                           title="Delete Quest"
