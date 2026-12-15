@@ -140,7 +140,7 @@ export default function Settings({ general, changeGeneral, onClose, ...props }) 
         ))}
       </div>
       <div hidden={tab !== "General"}>
-        <Toggle label="Sound effects" detail="Quest completions, level ups and gacha."
+        <Toggle label="Sound effects" detail="Quests, critical hits, victories, level ups and gacha."
           checked={general.sound} onChange={sound => changeGeneral({ ...general, sound })} />
         <Toggle label="Focus Mode" detail="Hide the boss and weekly missions. Your quests still count toward both."
           checked={!!general.focusMode} onChange={focusMode => changeGeneral({ ...general, focusMode })} />

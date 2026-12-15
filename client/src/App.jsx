@@ -369,7 +369,9 @@ function App() {
         applyPlayerUpdate(data.user, "quest");
         setHabits(data.habits);
         setActivityTrigger((prev) => prev + 1);
-        playSound("complete");
+        const boss = !general.focusMode && data.user.boss;
+        const victory = boss?.strike && boss.damage === boss.hp;
+        playSound(victory ? "victory" : boss?.strike?.critical ? "critical" : "complete");
 
         const { earnedGems, earnedExp } = data.rewardInfo;
         showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
@@ -379,7 +381,7 @@ function App() {
         }
 
         if (data.user.level > oldLevel) {
-          setTimeout(() => playSound("level_up"), 100);
+          if (!victory) setTimeout(() => playSound("level_up"), 100);
           showSuccess(
             "Level Up!",
             `You reached level ${data.user.level}!`,

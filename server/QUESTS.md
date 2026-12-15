@@ -4,7 +4,11 @@
 
 After the v1.1 quest and achievement migrations, apply [20261215_boss.sql](migrations/20261215_boss.sql) before deploying the server and client together. The migration adds weekly results, ticket balances, four achievement definitions and a stats function. The first hit after deployment starts the fight. Previous completions do not deal retroactive damage.
 
-Bosses rotate every Monday in the game time zone, starting with Verdant Slime King on December 14, 2026. The first hit locks HP at 70% of the remaining scheduled base damage, rounded up. Count today through Sunday at 10 per scheduled quest and 25 per scheduled day. Each completion also adds 20 for a multiple of seven in that habit’s streak and 30 per newly earned weekly mission. A Perfect Day adds 25 once. Equipment adds up to 30%, and a 10% critical chance doubles the whole hit. Lifetime damage excludes overkill.
+Apply [20261215_boss_collectibles.sql](migrations/20261215_boss_collectibles.sql) after the boss migration and before updating the API. It credits one permanent badge per defeated boss, including wins with expired rewards. Each badge can be pinned and grants a one-time 10-shard reward in Achievements. The weekly reward remains separate. The boss dialog previews next Monday’s opponent and shows the last 12 completed weeks in which the player attacked.
+
+Bosses rotate every Monday in the game time zone, starting with Verdant Slime King on December 14, 2026. The first hit locks HP at 80% of potential damage, rounded up. Count today through Sunday at 10 per scheduled quest, 25 per scheduled day and 30 for each unpaid weekly goal reachable from that schedule alone. A player with one quest every day starting Monday faces 244 HP. Existing battles keep their saved HP.
+
+Each completion deals 10 damage plus 20 for a multiple of seven in that habit’s streak and 30 per newly earned weekly mission. A Perfect Day adds 25 once. Equipment adds up to 30%, and a 10% critical chance doubles the whole hit. Lifetime damage excludes overkill.
 
 Claim a victory before Monday for 150 gems, 50 shards and one standard gacha ticket. Tickets carry over. The free pull button in the shop spends one ticket. Shard purchases remain separate.
 
@@ -26,4 +30,6 @@ A quest completion that clears the last scheduled quest grants 10 extra gems onc
 
 ## Local verification
 
-Use the test setup at the top of [tests/achievements.cjs](tests/achievements.cjs) and run `node server/tests/achievements.cjs` from the repository root. Tests use an isolated database, mock auth and simulated push delivery. No real VAPID credentials are needed.
+Run `node server/tests/achievements.cjs` from the repository root to simulate four weeks of daily quest completions through the local API. The in-memory database uses Jakarta time for this scenario. The test checks Sunday claims at 23:59:59 and Monday resets at 00:00:00, including an expired reward, an unfinished boss, the year boundary, weekly counters and ticket carryover. It leaves your system clock and live database untouched.
+
+For first-time setup, see [tests/achievements.cjs](tests/achievements.cjs). Authentication and push delivery are simulated. No real VAPID credentials are needed.

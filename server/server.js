@@ -591,7 +591,7 @@ async function refreshQuestDay(client, userId) {
   return updated.rows[0];
 }
 
-const { weeklyBoss, unlockBossBadges, claimBoss } = require("./boss");
+const { weeklyBoss, unlockBossBadges, claimBoss, bossHistory } = require("./boss");
 const damageRates = { R: 2, SR: 5, SSR: 10 };
 const itemBonuses = {
   ...Object.fromEntries(COSMETIC_POOL.map(item => [item.id, damageRates[item.rarity]])),
@@ -702,6 +702,7 @@ async function refreshDashboardPlayer(userId) {
       player.achievements = earned.rows;
       player.questProgress = await progress(client, userId);
       player.boss = await weeklyBoss(client, player);
+      player.bossHistory = await bossHistory(client, userId);
       player.itemBonuses = itemBonuses;
       Object.assign(player, (await client.query("SELECT * FROM boss_stats($1)", [userId])).rows[0]);
     }
@@ -889,7 +890,7 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     );
 
     const newAchievements = await recordAchievements(client, userId);
-    if (boss.strike) newAchievements.push(...await unlockBossBadges(client, userId, stats));
+    if (boss.strike) newAchievements.push(...await unlockBossBadges(client, userId, stats, boss));
     await client.query("COMMIT");
 
     res.json({

@@ -81,10 +81,20 @@ INSERT INTO gacha_history (user_id, item_id, item_name) VALUES (2, 'a', 'A'), (2
 `;
 const migration = fs.readFileSync("server/migrations/20261214_restrict_game_table_access.sql","utf8");
 const errors=[];
+// Only the in-memory pool uses this clock. All application routes still run
+// their normal queries, including transactions and daily reset checks.
+let gameTime;
+function query(sql,params) {
+  if (gameTime) {
+    sql=sql.replaceAll("CURRENT_DATE",`DATE '${gameTime.slice(0,10)}'`)
+      .replaceAll("CURRENT_TIMESTAMP",`TIMESTAMPTZ '${gameTime}'`);
+  }
+  return db.query(sql,params);
+}
 function startApi() {
   class Pool{
-    async query(sql,params) { return db.query(sql,params); }
-    connect(callback){ if(callback) return callback(null,null,()=>{}); return Promise.resolve({query: (sql, params)=>db.query(sql, params), release(){}}); }
+    query(sql,params){ return query(sql,params); }
+    connect(callback){ if(callback) return callback(null,null,()=>{}); return Promise.resolve({query, release(){}}); }
   }
   const moduleRef={exports:null};
   vm.runInNewContext(fs.readFileSync("server/server.js","utf8"),{
@@ -94,7 +104,8 @@ function startApi() {
         case "dotenv": return {config(){}};
         case "@supabase/supabase-js":
           return {createClient:()=>({auth:{getUser:async token=>({
-            data:{user:token==="player-two" ? {id:"00000000-0000-4000-8000-000000000002"} : null}
+            data:{user:token==="player-two" ? {id:"00000000-0000-4000-8000-000000000002"} :
+              token==="cycle" ? {id:"00000000-0000-4000-8000-000000000004"} : null}
           })}})};
         default: return fromServer(name);
       }
@@ -126,6 +137,9 @@ async function verify() {
   const bossMigration=fs.readFileSync("server/migrations/20261215_boss.sql","utf8");
   await db.exec(bossMigration);
   await db.exec(bossMigration);
+  const collectibles=fs.readFileSync("server/migrations/20261215_boss_collectibles.sql","utf8");
+  await db.exec(collectibles);
+  await db.exec(collectibles);
   const profileMigration = fs.readFileSync("server/migrations/20261215_profile_customization.sql","utf8");
   await db.exec(profileMigration);
   await db.exec(profileMigration);
@@ -251,7 +265,20 @@ async function verify() {
     DELETE FROM quest_bonuses WHERE user_id=2`);
   const preview=(await dash()).boss;
   const scheduled=(await db.query("SELECT count(*)::int AS n FROM habits WHERE user_id=2")).rows[0].n;
-  assert.equal(preview.hp,Math.ceil((10*scheduled+25)*0.7));
+  assert.equal(preview.hp,Math.ceil((10*scheduled+25)*0.8));
+  const {targetHp}=require("../boss");
+  assert.equal(targetHp(1,1,[]),28);
+  assert.equal(targetHp(7,7,[]),244);
+  assert.equal(targetHp(21,7,[]),380);
+  assert.equal(targetHp(21,7,["days","quests","active"]),308);
+  assert.equal(targetHp(0,0,[]),0);
+  for (let days=1;days<=7;days++) {
+    for(let daily=1;daily<=10;daily++) {
+      const count=daily*days;
+      const possible=count*10+days*25+30*(Number(count>=10)+Number(days>=4)+Number(days>=3));
+      assert.ok(targetHp(count,days,[])<=possible);
+    }
+  }
   const claimUrl="/api/boss/"+preview.week+"/claim";
   await api(claimUrl,409,{});
   await api("/api/shop/use-ticket",400,{});
@@ -267,11 +294,21 @@ async function verify() {
   assert.equal(win.boss.damage,1000);
   assert.equal(win.bossRun,4);
   assert.equal(win.bossDamage,10000);
+  assert.ok(win.newAchievements.some(a=>a.id===win.boss.badgeId));
+  await post(win.boss.badgeId,"claim");
+  await post(win.boss.badgeId,"claim",409);
+  await db.exec(collectibles);
+  await db.exec(collectibles);
+  const archive=await dash();
+  assert.equal(archive.bossHistory.length,3);
+  assert.equal(archive.bossHistory[2].name,win.boss.next.name);
+  assert.ok(archive.bossHistory.every(b=>b.claimed && b.damage===b.hp));
+  assert.equal(archive.achievements.filter(a=>[win.boss,...archive.bossHistory].some(b=>b.badgeId===a.id)).length,4);
   for(const id of ["bossRun_4","bossDamage_10000"]) assert.ok(win.newAchievements.some(a=>a.id===id));
   await api("/api/boss/2000-01-03/claim",409,{});
   const reward=await api(claimUrl,200,{});
   assert.equal(reward.gems,win.gems+150);
-  assert.equal(reward.shards,win.shards+50);
+  assert.equal(reward.shards,win.shards+60);
   assert.equal(reward.boss_tickets,1);
   await api(claimUrl,409,{});
   const redeemed=(await api("/api/shop/use-ticket",200,{})).user;
@@ -314,9 +351,28 @@ async function verify() {
   const {weeklyBoss}=require("../boss");
   const next=await weeklyBoss({query:(sql,args)=>db.query(sql.replaceAll("CURRENT_DATE","DATE '2026-12-21'"),args)},{id:2});
   assert.equal(next.name,"Infernal Knight");
+  assert.equal(next.next.name,"Frostbound Dragon");
+  assert.equal(next.next.week,"2026-12-28");
+  const {bossHistory}=require("../boss");
+  const archiveDb={query:(sql,args)=>db.query(sql.replaceAll("CURRENT_DATE","DATE '2026-12-21'"),args)};
+  const history=await bossHistory(archiveDb,2);
+  assert.equal(history[0].name,"Verdant Slime King");
+  assert.equal(history[0].claimed,false);
+  assert.deepEqual(await bossHistory(archiveDb,3),[]);
+  await db.exec("UPDATE weekly_boss SET damage=10.25 WHERE user_id=2");
+  assert.equal((await bossHistory(archiveDb,2))[0].damage,10.25);
   assert.equal(next.damage,0);
   assert.equal(next.week,"2026-12-21");
   assert.equal(next.hp,preview.hp);
+  await db.exec("BEGIN");
+  await db.exec("UPDATE habits SET weekdays=ARRAY[1,2,3,4,5,6,7] WHERE user_id=2; DELETE FROM quest_bonuses WHERE user_id=2");
+  const before=await weeklyBoss(archiveDb,{id:2});
+  await db.exec("INSERT INTO quest_bonuses VALUES(2,'2026-12-21','quests')");
+  const after=await weeklyBoss(archiveDb,{id:2},0,{streak:1,bonuses:[{id:'quests'}]});
+  assert.equal(after.hp,before.hp);
+  assert.ok([40,80].includes(after.damage));
+  await db.exec("ROLLBACK");
+  console.log("PASS balance, first-hit mission, rotation, collectible backfill and private history");
   await db.exec(`UPDATE quest_push SET preferences='{"streak":true}';
     UPDATE habits SET completed_at='2026-12-14' WHERE user_id=2`);
   await run(20);
@@ -326,6 +382,84 @@ async function verify() {
   await run(20,async()=>{throw {statusCode:410};});
   assert.equal((await db.query("SELECT * FROM quest_push")).rows.length,0);
   console.log("PASS push preferences, deduplication, completed quests, retry and expired device removal");
+  await verifyBossCycle((url,status,body)=>api(url,status,body,"cycle"));
+}
+
+async function verifyBossCycle(request) {
+  await db.exec("SET TIME ZONE 'Asia/Jakarta'");
+  const date=day=>new Date(Date.UTC(2026,11,14+day)).toISOString().slice(0,10);
+  const clock=(day,time="00:00:00")=>{ gameTime=date(day)+" "+time+"+07"; };
+  const dashboard=async()=> (await request("/api/dashboard")).user;
+  const claim=(week,status)=>request("/api/boss/"+week+"/claim",status,{});
+  const names=["Verdant Slime King","Infernal Knight","Frostbound Dragon","Shadow Monarch"];
+  clock(0);
+  const {habits}=await request("/api/habits",200,{name:"Read daily"});
+  const complete=(status=200)=>request("/api/habits/"+habits[0].id+"/complete",status,{});
+  for(let week=0;week<4;week++) {
+    const monday=week*7;
+    const first=await dashboard();
+    assert.equal(first.boss.week,date(monday));
+    assert.equal(first.boss.name,names[week]);
+    assert.equal(first.boss.next.name,names[(week+1)%4]);
+    assert.equal(first.boss.damage,0);
+    assert.equal(first.boss.hp,244);
+    assert.equal(first.boss.claimed,false);
+    assert.ok(first.questProgress.weekly.every(m=>!m.paid && m.count===0));
+    assert.equal(Date.parse(first.boss.deadline),Date.parse(date(monday+7)+"T00:00:00+07:00"));
+    await claim(first.boss.week,409);
+    // Leave week three unfinished. Other weeks earn damage entirely via the API.
+    let damage=0;
+    for(let day=0;day<(week===2?1:7);day++) {
+      clock(monday+day,"08:00:00");
+      const {user}=await complete();
+      const boss=user.boss;
+      assert.equal(boss.hp,244);
+      if(damage<boss.hp) {
+        assert.ok(boss.damage>damage && boss.damage<=boss.hp);
+        assert.equal(boss.damage-damage,boss.strike.amount);
+      } else {
+        assert.equal(boss.strike,undefined);
+        assert.equal(boss.damage,damage);
+      }
+      damage=boss.damage;
+      await complete(400);
+      assert.equal((await dashboard()).boss.damage,damage);
+    }
+    clock(monday+6,"23:59:59");
+    const sunday=await dashboard();
+    const won=week!==2;
+    const collect=week===0 || week===3;
+    assert.equal(sunday.boss.damage===sunday.boss.hp,won);
+    assert.equal(sunday.achievements.some(a=>a.id===first.boss.badgeId),won);
+    if(collect) {
+      const paid=await claim(first.boss.week,200);
+      assert.equal(paid.gems,sunday.gems+150);
+      assert.equal(paid.shards,sunday.shards+50);
+      assert.equal(paid.boss_tickets,sunday.boss_tickets+1);
+      await claim(first.boss.week,409);
+    }
+    clock(monday+7);
+    await claim(first.boss.week,409);
+    const reset=await dashboard();
+    assert.equal(reset.boss.name,first.boss.next.name);
+    assert.equal(reset.boss.damage,0);
+    assert.equal(reset.bossHistory.length,week+1);
+    const last=reset.bossHistory[0];
+    assert.equal(last.week,first.boss.week);
+    assert.equal(last.damage,damage);
+    assert.equal(last.claimed,collect);
+    assert.equal(reset.gems,sunday.gems+(collect?150:0));
+    assert.equal(reset.shards,sunday.shards+(collect?50:0));
+    assert.equal(reset.boss_tickets,sunday.boss_tickets+Number(collect));
+    console.log("PASS",last.week,last.name,collect?"claimed":won?"expired":"unfinished","→",reset.boss.name);
+  }
+  const final=await dashboard();
+  assert.equal(final.bossWins,3);
+  assert.equal(final.bossRun,2);
+  assert.equal(final.boss_tickets,2);
+  assert.equal(final.bossHistory.reduce((sum,b)=>sum+b.damage,0),final.bossDamage);
+  assert.equal((await request("/api/shop/use-ticket",200,{})).user.boss_tickets,1);
+  console.log("PASS four Monday resets, lifetime totals and ticket carryover");
 
 }
 verify().catch(error=>{console.error(error,errors);process.exitCode=1;}).finally(async()=>{listener?.close();await db.close();});

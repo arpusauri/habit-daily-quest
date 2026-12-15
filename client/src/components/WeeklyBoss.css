@@ -16,6 +16,14 @@
 @media (prefers-reduced-motion: no-preference) {
   .boss-alive { animation: boss-hover 2.8s ease-in-out infinite alternate; }
   .boss-fallen { animation: boss-defeat .65s ease-out; }
+  .boss-loot > span { animation: boss-reward .75s ease-out both; }
+  .boss-loot > span:nth-child(2) { animation-delay: .1s; }
+  .boss-loot > span:nth-child(3) { animation-delay: .2s; }
+}
+@keyframes boss-reward {
+  0% { opacity: .4; transform: translateY(6px); }
+  40% { color: var(--aura); transform: translateY(-6px) scale(1.12); filter: drop-shadow(0 0 5px var(--aura)); }
+  100% { opacity: 1; transform: none; }
 }
 @keyframes boss-hover {
   from { transform: translateY(-6px); }

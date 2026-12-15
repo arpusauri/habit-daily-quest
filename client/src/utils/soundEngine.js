@@ -15,7 +15,22 @@ export const playSound = (type) => {
     gain.connect(audioCtx.destination);
     const now = audioCtx.currentTime;
 
-    if (type === "complete") {
+    if (type === "critical" || type === "victory") {
+      const victory = type === "victory";
+      const notes = victory ? [392, 523.25, 659.25, 784, 1046.5] : [880, 1318.51];
+      const step = victory ? 0.105 : 0.06;
+      osc.type = "triangle";
+      notes.forEach((hz, index) => {
+        const start = now + step * index;
+        osc.frequency.setValueAtTime(hz, start);
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.13, start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001,
+          start + (index === notes.length - 1 ? step * 3 : step));
+      });
+      osc.start(now);
+      osc.stop(now + step * (notes.length + 2));
+    } else if (type === "complete") {
       osc.type = "sine";
       osc.frequency.setValueAtTime(587.33, now);
       osc.frequency.setValueAtTime(880.0, now + 0.1);

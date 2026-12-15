@@ -4,6 +4,29 @@ const rotation = [
 ];
 const rewards = { gems: 150, shards: 50, tickets: 1 };
 
+function bossInfo(index) {
+  const [name, element] = rotation[index];
+  return { name, element, badgeId: "boss" + element + "_1" };
+}
+
+// Give an unequipped player room to miss a day. Count only weekly goals
+// reachable from the remaining schedule, without relying on streaks or crits.
+function targetHp(quests, days, paid) {
+  const missions = Number(quests >= 10 && !paid.includes("quests")) +
+    Number(days >= 4 && !paid.includes("active")) + Number(days >= 3 && !paid.includes("days"));
+  return Math.ceil((10 * quests + 25 * days + 30 * missions) * 0.8);
+}
+
+async function bossHistory(db, userId) {
+  const { rows } = await db.query(`SELECT monday::text AS week, boss_index(monday) AS idx,
+      hp, damage, claimed FROM weekly_boss
+    WHERE user_id=$1 AND monday < date_trunc('week', CURRENT_DATE)::date
+    ORDER BY monday DESC LIMIT 12`, [userId]);
+  return rows.map(({ idx, damage, ...battle }) => ({
+    ...bossInfo(idx), ...battle, damage: Number(damage),
+  }));
+}
+
 // Called under the player's row lock. Preview until the first completion,
 // then keep the original target even when the player edits their schedule.
 async function weeklyBoss(db, user, bonus, hit) {
@@ -15,13 +38,16 @@ async function weeklyBoss(db, user, bonus, hit) {
       WHERE user_id=$1 AND d >= extract(isodow FROM CURRENT_DATE)
     )
     SELECT start_day::text AS week, (start_day+7)::timestamptz AS deadline,
-      ((start_day - DATE '2026-12-14') / 7 % 4 + 4) % 4 AS boss,
-      COALESCE(b.hp, greatest(1, ceil((10*quests + 25*days)*0.7)::int)) AS hp,
+      boss_index(start_day) AS boss, (start_day+7)::text AS next_week,
+      b.hp, days, ARRAY(SELECT mission FROM quest_bonuses
+        WHERE user_id=$1 AND period_start=start_day) AS paid,
       COALESCE(b.damage,0) AS damage, b.claimed, quests
     FROM calendar CROSS JOIN schedule LEFT JOIN weekly_boss b
       ON b.user_id=$1 AND b.monday=start_day`, [user.id]);
-  const [name, element] = rotation[state.boss];
-  const { week, deadline, hp, claimed } = state;
+  const { week, deadline, claimed } = state;
+  // progress() has already inserted the bonuses from this hit.
+  const paidBefore = state.paid.filter(id => !hit?.bonuses.some(b => b.id === id));
+  const hp = state.hp ?? targetHp(state.quests, state.days, paidBefore);
   let damage = Number(state.damage);
   let strike;
   if (hit && damage < hp) {
@@ -34,20 +60,21 @@ async function weeklyBoss(db, user, bonus, hit) {
     await db.query(`INSERT INTO weekly_boss(user_id,monday,hp,damage) VALUES ($1,$2,$3,$4)
       ON CONFLICT (user_id,monday) DO UPDATE SET damage=EXCLUDED.damage`, [user.id, week, hp, damage]);
   }
-  return { week, deadline, name, element, hp: state.quests || damage ? hp : null,
+  return { week, deadline, ...bossInfo(state.boss), hp: hp || null,
+    next: { ...bossInfo((state.boss + 1) % rotation.length), week: state.next_week },
     damage, claimed: !!claimed, strike, rewards };
 }
 
-async function unlockBossBadges(db, userId, stats) {
+async function unlockBossBadges(db, userId, stats, boss) {
   const { rows } = await db.query(`WITH earned AS (
     INSERT INTO player_achievements(user_id, achievement_id, unlocked_at)
     SELECT $1, id, now() FROM achievement_definitions
     WHERE goal <= CASE stat WHEN 'bossWins' THEN $2::int WHEN 'bossRun' THEN $3::int
-      WHEN 'bossDamage' THEN $4::int END
+      WHEN 'bossDamage' THEN $4::int END OR id=$5
     ON CONFLICT DO NOTHING RETURNING achievement_id, unlocked_at
   ) SELECT id, unlocked_at AS "unlockedAt", gems, shards FROM earned
     JOIN achievement_definitions ON id=achievement_id`,
-    [userId, stats.bossWins, stats.bossRun, stats.bossDamage]);
+    [userId, stats.bossWins, stats.bossRun, stats.bossDamage, boss.damage === boss.hp ? boss.badgeId : null]);
   return rows;
 }
 
@@ -62,4 +89,4 @@ async function claimBoss(pool, userId, week) {
   return rows[0];
 }
 
-module.exports = { weeklyBoss, unlockBossBadges, claimBoss };
+module.exports = { weeklyBoss, unlockBossBadges, claimBoss, bossHistory, targetHp };
