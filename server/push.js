@@ -50,7 +50,7 @@ async function deliver(pool, send = webPush.sendNotification.bind(webPush)) {
     WHERE kind IS NOT NULL AND preferences -> kind = 'true'::jsonb
       AND last_sent ->> kind IS DISTINCT FROM day
       AND (kind = 'weekly' OR EXISTS (
-        SELECT 1 FROM habits h WHERE h.user_id = p.user_id AND weekday = ANY(h.weekdays)
+        SELECT 1 FROM habits h WHERE h.user_id = p.user_id AND NOT h.archived AND weekday = ANY(h.weekdays)
         AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE
         AND (kind = 'daily' OR (h.streak > 0 AND EXISTS (
           ${missedQuests(false)}

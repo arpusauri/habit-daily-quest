@@ -144,7 +144,6 @@ function App() {
   });
 
   const gachaAnimationRef = useRef(null);
-  const deletedHabitRef = useRef(null);
   const [showBanner, setShowBanner] = useState(false);
   const [profileView, setProfileView] = useState(null);
   const [viewingPlayer, setViewingPlayer] = useState(null);
@@ -582,11 +581,11 @@ function App() {
       ? { ...current, ...data, boss: { ...current.boss, claimed: true } } : current);
   };
 
-  const saveSchedule = async (id, weekdays) => {
+  const saveSchedule = async (id, weekdays, category) => {
     try {
       const response = await authFetch(`${API_URL}/api/habits/${id}/schedule`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ weekdays }),
+        body: JSON.stringify({ weekdays, category }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -599,7 +598,7 @@ function App() {
     }
   };
 
-  const addHabit = (e, weekdays) => {
+  const addHabit = (e, weekdays, category) => {
     e.preventDefault();
     if (!newHabitName.trim()) return;
 
@@ -608,6 +607,7 @@ function App() {
       id: tempId,
       name: newHabitName,
       weekdays,
+      category,
       streak: 0,
       is_completed: false,
     };
@@ -617,7 +617,7 @@ function App() {
     authFetch(`${API_URL}/api/habits`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newHabitName, weekdays }),
+      body: JSON.stringify({ name: newHabitName, weekdays, category }),
     })
       .then((res) => res.json())
       .then((data) => {
@@ -635,30 +635,28 @@ function App() {
       });
   };
 
-  const deleteHabit = (habitId) => {
-    if (!window.confirm("Are you sure you want to delete this quest?")) return;
-
-    setHabits((prev) => {
-      const deleted = prev.find((h) => h.id === habitId);
-      deletedHabitRef.current = deleted;
-      return prev.filter((h) => h.id !== habitId);
+  const archiveHabit = async (id, archived) => {
+    const response = await authFetch(`${API_URL}/api/habits/${id}/archive`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archived }),
     });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    setHabits(data.habits);
+    setUserData(prev => prev.id === userData.id ?
+      { ...prev, questProgress: data.questProgress, boss: data.boss } : prev);
+    setActivityTrigger(n => n + 1);
+    showSuccess("Quest", archived ? "Archived. Restore it in Activity → Statistics." : "Quest restored.");
+  };
 
-    authFetch(`${API_URL}/api/habits/${habitId}`, { method: "DELETE" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) {
-          alert(data.error);
-          setHabits((prev) => [...prev, deletedHabitRef.current]);
-          return;
-        }
-        setHabits(data.habits);
-        updatePreview(data.boss);
-      })
-      .catch((err) => {
-        console.error("Error deleting habit:", err);
-        setHabits((prev) => [...prev, deletedHabitRef.current]);
-      });
+  const deleteHabit = async (habitId) => {
+    const response = await authFetch(`${API_URL}/api/habits/${habitId}`, { method: "DELETE" });
+    const data = await response.json();
+    if (!response.ok || data.error || !Array.isArray(data.habits)) {
+      throw new Error(data.error || "Could not delete this quest.");
+    }
+    setHabits(previous => previous.filter(habit => habit.id !== habitId));
+    updatePreview(data.boss);
   };
 
   const changeEquipment = async (itemId, remove) => {
@@ -1089,16 +1087,19 @@ function App() {
                 addHabit={addHabit}
                 completeHabit={completeHabit}
                 deleteHabit={deleteHabit}
+                archiveHabit={archiveHabit}
                 onReorderHabits={handleReorderHabits}
               />
             )}
 
             {activeTab === "heatmap" && (
               <HabitHeatmap
+                key={userData.id}
                 apiUrl={API_URL}
+                authFetch={authFetch}
+                archiveHabit={archiveHabit}
                 equippedTheme={userData?.equipped_theme}
                 refreshTrigger={activityTrigger}
-                unlockedCosmeticsCount={userData?.inventory?.length || 0}
               />
             )}
 

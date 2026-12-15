@@ -2,6 +2,7 @@ import { useState } from "react";
 import QuestDialog from "./QuestDialog";
 import WeeklyBoss from "./WeeklyBoss";
 import PartyPanel from "./PartyPanel";
+import { categories } from "./categories";
 import StreakIcon from "../assets/icons/check.svg?react";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -50,6 +51,66 @@ function Missions({ progress }) {
   );
 }
 
+function CategoryPicker({ value, onChange }) {
+  return (
+    <label className="flex items-center gap-2 mt-2 text-xs font-bold text-muted">
+      Category
+      <select className="min-w-0 border border-edge rounded-sm p-2 bg-panel text-copy"
+        value={value} onChange={event => onChange(event.target.value)}>
+        {Object.keys(categories).map(label => <option key={label}>{label}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function DeleteQuestDialog({ habit, deleteHabit, archiveHabit, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function confirmDelete(archive) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (archive) await archiveHabit(habit.id, true);
+      else await deleteHabit(habit.id);
+      onClose();
+    } catch {
+      setError("Couldn’t update this quest. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <QuestDialog title="Delete quest?" onClose={onClose} busy={busy}>
+      <section className="quest-surface rounded-lg p-5 sm:p-6">
+        <header className="flex items-center gap-3 pr-8">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-danger/10 text-danger">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+            </svg>
+          </span>
+          <h2 className="text-lg font-black">Delete quest?</h2>
+        </header>
+        <p className="my-4 rounded-md border border-line bg-panel p-3 font-bold wrap-anywhere">{habit.name}</p>
+        <p className="text-sm text-muted">Deleting removes the quest, its streak and its detailed history permanently. Daily totals stay intact.</p>
+        <button type="button" disabled={busy} onClick={() => confirmDelete(true)}
+          className="text-sm mt-3 text-brand underline font-bold cursor-pointer">Archive instead and keep history</button>
+        {error && <p role="alert" className="mt-3 text-sm font-bold text-danger">{error}</p>}
+        <div className="mt-5 grid grid-cols-2 gap-3 text-sm font-bold">
+          <button type="button" disabled={busy} onClick={onClose}
+            className="rounded-md border border-edge bg-panel px-2 py-2.5 hover:bg-sunken cursor-pointer disabled:opacity-50">Cancel</button>
+          <button type="button" disabled={busy} onClick={() => confirmDelete(false)}
+            className="rounded-md bg-danger text-panel px-2 py-2.5 hover:brightness-95 cursor-pointer disabled:opacity-60">
+            {busy ? "Saving…" : "Delete quest"}
+          </button>
+        </div>
+      </section>
+    </QuestDialog>
+  );
+}
+
 const QuestSection = ({
   partyProps,
   player,
@@ -64,15 +125,19 @@ const QuestSection = ({
   addHabit,
   completeHabit,
   deleteHabit,
+  archiveHabit,
   onReorderHabits,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState(null);
+  const pendingDelete = habits.find(habit => habit.id === deleteId);
   const [draggedHabit, setDraggedHabit] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("today");
   const [days, setDays] = useState(everyDay);
+  const [category, setCategory] = useState("General");
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const isDue = h => !progress || (h.weekdays ?? everyDay).includes(progress.weekday);
@@ -219,11 +284,12 @@ const QuestSection = ({
             {/* Add Quest Row */}
             <form
               onSubmit={event => {
-                addHabit(event, days);
+                addHabit(event, days, category);
                 if (!newHabitName.trim()) return;
                 setStatusFilter(isDue({ weekdays: days }) ? "today" : "all");
                 setSearchQuery("");
                 setDays(everyDay);
+                setCategory("General");
               }}
               className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
             >
@@ -242,8 +308,9 @@ const QuestSection = ({
                 Add Quest
               </button>
               <details className="col-span-full w-full max-w-md">
-                <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)}</summary>
+                <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)} · {category}</summary>
                 <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>
+                <CategoryPicker value={category} onChange={setCategory} />
               </details>
             </form>
 
@@ -304,11 +371,15 @@ const QuestSection = ({
                             </span>
                           </span>
                           {habit.streak}
+                          {habit.category && habit.category !== "General" && <>
+                            <span className={`ml-1 size-2 rounded-full shrink-0 ${categories[habit.category]}`} />
+                            {habit.category}
+                          </>}
                         </p>
                         <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
                           disabled={saving || String(habit.id).startsWith("temp_")}
                           aria-label={`Edit schedule for ${habit.name}`}
-                          onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay })}>
+                          onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay, category: habit.category ?? "General" })}>
                           {describe(habit.weekdays ?? everyDay)}
                         </button>
                       </div>
@@ -334,7 +405,10 @@ const QuestSection = ({
 
                         <button
                           type="button"
-                          onClick={() => deleteHabit(habit.id)}
+                          aria-label={`Delete quest: ${habit.name}`}
+                          aria-haspopup="dialog"
+                          disabled={String(habit.id).startsWith("temp_")}
+                          onClick={() => setDeleteId(habit.id)}
                           className="p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
                           title="Delete Quest"
                         >
@@ -344,12 +418,13 @@ const QuestSection = ({
                       {editing?.id === habit.id && (
                         <div className="w-full mt-4 border-t border-line pt-3">
                           <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
+                          <CategoryPicker value={editing.category} onChange={next => setEditing({ ...editing, category: next })} />
                           <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
                             <button disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
                             <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
                               onClick={async () => {
                                 setSaving(true);
-                                if (await saveSchedule(habit.id, editing.days)) setEditing(null);
+                                if (await saveSchedule(habit.id, editing.days, editing.category)) setEditing(null);
                                 setSaving(false);
                               }}>Save schedule</button>
                           </div>
@@ -362,6 +437,9 @@ const QuestSection = ({
             </div>
           </div>
         </section>
+        {pendingDelete && (
+          <DeleteQuestDialog habit={pendingDelete} deleteHabit={deleteHabit} archiveHabit={archiveHabit} onClose={() => setDeleteId(null)} />
+        )}
         {hasExtras && (
           <aside id="adventure" aria-label="Adventure"
             className={`grid gap-3 lg:grid-cols-1 lg:gap-4 ${collapsed ? "lg:hidden" : ""} ${missions && player.boss ? "grid-cols-2" : ""}`}>

@@ -97,6 +97,29 @@
   background-image: var(--art);
 }
 .game-shell { isolation: isolate; }
+
+/* Use the equipped palette and keep decorative patterns behind the content. */
+.quest-surface {
+  position: relative;
+  isolation: isolate;
+  color: var(--copy);
+  border: 1px solid color-mix(in srgb, var(--highlight) 40%, var(--line));
+  background: linear-gradient(125deg, var(--tint), var(--panel) 75%);
+}
+.quest-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--art);
+  opacity: .6;
+}
+[data-game-theme="ssr_matrix"] .quest-surface::before { background-size: 16px 16px; }
+[data-game-theme="ssr_notepad"] .quest-surface::before { opacity: .25; }
+button.quest-surface:is(:hover,:focus-visible) { border-color: var(--brand); }
+html:has(.quest-dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .game-nav .player-name[data-font] { background-color: #10182766; border-radius: 3px; padding: 3px 6px; }
 .game-shell > footer { position: relative; }
 .game-shell > div > header { border-bottom: 1px solid var(--highlight); }

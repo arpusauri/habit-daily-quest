@@ -11,6 +11,7 @@ const { setupPush } = require("./push");
 const { setupFriends } = require("./friends");
 const { setupSocial } = require("./social");
 const { setupParties } = require("./parties");
+const { categories, recordSchedule, readActivity } = require("./activity");
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 5000;
@@ -578,6 +579,7 @@ async function refreshQuestDay(client, userId) {
        UPDATE habits h
        SET is_completed = CASE WHEN h.completed_at::date = CURRENT_DATE
                                THEN h.is_completed ELSE false END,
+           best_streak = greatest(h.best_streak,h.streak),
            streak = CASE WHEN quests.missed_days > $2
                          THEN 0 ELSE h.streak END
        FROM quests CROSS JOIN missed
@@ -731,7 +733,7 @@ app.get("/api/dashboard", authenticateUser, async (req, res) => {
     }
 
     const habitsResult = await pool.query(
-      "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
+      "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
     const inventoryResult = await pool.query(
@@ -816,7 +818,7 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     const habitCheck = await client.query(
       `SELECT completed_at::date = CURRENT_DATE AS completed_today,
               EXTRACT(ISODOW FROM CURRENT_DATE)::int = ANY(weekdays) AS due
-       FROM habits WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+       FROM habits WHERE id = $1 AND user_id = $2 AND NOT archived FOR UPDATE`,
       [habitId, userId],
     );
     if (habitCheck.rows.length === 0) {
@@ -855,11 +857,14 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     const completed = await client.query(
       `UPDATE habits
        SET is_completed = true, completed_at = CURRENT_TIMESTAMP,
+           best_streak = greatest(best_streak,COALESCE(streak,0)+1),
            streak = COALESCE(streak, 0) + 1
        WHERE id = $1 AND user_id = $2 RETURNING streak`,
       [habitId, userId],
     );
 
+    await client.query(`INSERT INTO habit_completions(habit_id,game_day,cleared_at)
+      VALUES ($1,CURRENT_DATE,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING`, [habitId]);
     const questProgress = await progress(client, userId, true);
     const boss = await weeklyBoss(client, user, equipmentBonus(user), {
       streak: completed.rows[0].streak, bonuses: questProgress.bonuses,
@@ -884,7 +889,7 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       [userId],
     );
     const updatedHabits = await client.query(
-      "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
+      "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
     const inventoryResult = await client.query(
@@ -929,6 +934,10 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+app.get("/api/activity", authenticateUser, async (req, res) => {
+  res.set("Cache-Control","private, no-store").json(await readActivity(pool, req.userId));
 });
 
 app.get("/api/activity-history", authenticateUser, async (req, res) => {
@@ -1085,8 +1094,46 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
   }
 });
 
+app.post("/api/habits/:id/archive", authenticateUser, async (req, res) => {
+  const archived = req.body?.archived;
+  if (!isGameId(req.params.id) || typeof archived !== "boolean") {
+    return res.status(400).json({ error: "Invalid archive request." });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await refreshQuestDay(client, req.userId);
+    const { rows: [habit] } = await client.query(`UPDATE habits SET archived=$3,
+        resumed_on=CASE WHEN $3 THEN resumed_on ELSE CURRENT_DATE END,
+        is_completed=coalesce(completed_at::date=CURRENT_DATE,false)
+      WHERE user_id=$1 AND id=$2 AND archived<>$3 RETURNING *`,
+      [req.userId,req.params.id,archived]);
+    if (!habit) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({error:"Quest unavailable or already updated."});
+    }
+    await recordSchedule(client,habit);
+    const { rows: habits } = await client.query(
+      "SELECT * FROM habits WHERE user_id=$1 AND NOT archived ORDER BY sort_order,id",[req.userId]);
+    const boss = await weeklyBoss(client,{id:req.userId});
+    const questProgress = await progress(client,req.userId);
+    await client.query("COMMIT");
+    res.json({ habits, boss, questProgress });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error(error.message);
+    res.status(500).json({error:"Could not update archive."});
+  } finally {
+    client.release();
+  }
+});
+
 app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
   const days = req.body?.weekdays;
+  const category = req.body?.category;
+  if (category !== undefined && !categories.has(category)) {
+    return res.status(400).json({error:"Invalid category."});
+  }
   if (!isGameId(req.params.id) || !validDays(days)) {
     return res.status(400).json({ error: "Choose at least one valid weekday." });
   }
@@ -1095,9 +1142,10 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
     await client.query("BEGIN");
     await refreshQuestDay(client, req.userId);
     const result = await client.query(
-      "UPDATE habits SET weekdays = $1 WHERE user_id = $2 AND id = $3 RETURNING *",
-      [days, req.userId, req.params.id],
+      "UPDATE habits SET weekdays=$1,category=coalesce($4,category) WHERE user_id=$2 AND id=$3 AND NOT archived RETURNING *",
+      [days, req.userId, req.params.id, category ?? null],
     );
+    if (result.rows.length) await recordSchedule(client,result.rows[0]);
     const boss = await weeklyBoss(client, { id: req.userId });
     await client.query("COMMIT");
     if (!result.rows.length) return res.status(404).json({ error: "Quest not found." });
@@ -1113,7 +1161,8 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
 
 app.post("/api/habits", authenticateUser, async (req, res) => {
   try {
-    const { name, weekdays = allDays } = req.body ?? {};
+    const { name, weekdays = allDays, category = "General" } = req.body ?? {};
+    if (!categories.has(category)) return res.status(400).json({error:"Invalid category."});
     if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
     const userId = req.userId;
 
@@ -1134,12 +1183,15 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
     const nextOrder = maxOrderResult.rows[0].next_order;
 
     await pool.query(
-      "INSERT INTO habits (user_id, name, is_completed, streak, sort_order, weekdays) VALUES ($1, $2, false, 0, $3, $4)",
-      [userId, name.trim(), nextOrder, weekdays],
+      `WITH added AS (
+        INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category)
+        VALUES ($1,$2,false,0,$3,$4,$5) RETURNING id,weekdays
+      ) INSERT INTO habit_schedules(habit_id,since,weekdays) SELECT id,CURRENT_DATE,weekdays FROM added`,
+      [userId, name.trim(), nextOrder, weekdays,category],
     );
 
     const updatedHabits = await pool.query(
-      "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
+      "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
 
@@ -1207,7 +1259,7 @@ app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
       userId,
     ]);
     const updatedHabits = await pool.query(
-      "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
+      "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
 
@@ -1583,13 +1635,13 @@ app.post("/api/habits/reorder", authenticateUser, async (req, res) => {
 
     for (const [index, id] of habitIds.entries()) {
       await client.query(
-        "UPDATE habits SET sort_order = $1 WHERE id = $2 AND user_id = $3",
+        "UPDATE habits SET sort_order = $1 WHERE id = $2 AND user_id = $3 AND NOT archived",
         [index, id, userId],
       );
     }
 
     const updatedHabits = await client.query(
-      "SELECT * FROM habits WHERE user_id = $1 ORDER BY sort_order ASC, id ASC",
+      "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
 

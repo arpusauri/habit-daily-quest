@@ -35,7 +35,7 @@ async function weeklyBoss(db, user, bonus, hit) {
     schedule AS (
       SELECT count(*)::int AS quests, count(DISTINCT d)::int AS days
       FROM habits CROSS JOIN LATERAL unnest(weekdays) AS d
-      WHERE user_id=$1 AND d >= extract(isodow FROM CURRENT_DATE)
+      WHERE user_id=$1 AND NOT archived AND d >= extract(isodow FROM CURRENT_DATE)
     )
     SELECT start_day::text AS week, (start_day+7)::timestamptz AS deadline,
       boss_index(start_day) AS boss, (start_day+7)::text AS next_week,

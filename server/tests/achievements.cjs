@@ -154,10 +154,13 @@ async function verify() {
   const parties=fs.readFileSync("server/migrations/20261215_parties.sql","utf8");
   await db.exec(parties);
   await db.exec(parties);
+  const activity=fs.readFileSync("server/migrations/20261215_activity.sql","utf8");
+  await db.exec(activity);
+  await db.exec(activity);
   for(const role of ["anon","authenticated"]){
     await db.exec("SET ROLE "+role);
     await assert.rejects(db.query("SELECT * FROM friendships"),/permission denied/);
-    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members"])
+    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members","habit_schedules","habit_completions"])
       await assert.rejects(db.query("SELECT * FROM "+table),/permission denied/);
     await db.exec("RESET ROLE");
   }
@@ -403,6 +406,53 @@ async function verify() {
   await verifyFriends(api);
   await verifyBossCycle((url,status,body)=>api(url,status,body,"cycle"));
   await verifySocial(api);
+  await verifyActivity(api);
+}
+
+async function verifyActivity(api) {
+  gameTime="2027-02-01 09:00:00+07";
+  const request=(url,status=200,body)=>api("/api/"+url,status,body,"seven");
+  await api("/api/activity",401,undefined,"invalid");
+  await request("habits",400,{name:"Bad",category:"Unknown"});
+  const created=await request("habits",200,{name:"Read privately",weekdays:[1,3],category:"Study"});
+  const id=created.habits[0].id;
+  const base="habits/"+id+"/";
+  await api("/api/"+base+"archive",404,{archived:true});
+  await request(base+"complete",200,{});
+  await request(base+"complete",400,{});
+  await request(base+"archive",200,{archived:true});
+  assert.equal((await request("dashboard")).habits.length,0);
+  await request(base+"complete",404,{});
+  await request(base+"schedule",404,{weekdays:[3]});
+  await request(base+"archive",200,{archived:false});
+  await request(base+"complete",400,{});
+  const check=await request("activity");
+  assert.equal(check.today,"2027-02-01");
+  assert.equal(check.habits[0].category,"Study");
+  assert.deepEqual(check.habits[0].clears,["2027-02-01"]);
+  assert.equal(check.habits[0].schedules.length,1);
+  assert.ok(!JSON.stringify(await api("/api/activity")).includes("Read privately"));
+  gameTime="2027-02-02 12:00:00+07";
+  await request(base+"schedule",200,{weekdays:[2,3],category:"Personal"});
+  await request(base+"complete",200,{});
+  gameTime="2027-02-03 12:00:00+07";
+  const archived=await request(base+"archive",200,{archived:true});
+  assert.equal(archived.questProgress.perfect.goal,0);
+  assert.equal((await request("activity")).habits[0].archived,true);
+  gameTime="2027-02-16 12:00:00+07";
+  await request(base+"archive",200,{archived:false});
+  await request(base+"complete",200,{});
+  const report=await request("activity");
+  assert.deepEqual(report.habits[0].schedules.map(s=>s.days),[[1,3],[2,3],[],[2,3]]);
+  assert.deepEqual(report.habits[0].clears,["2027-02-01","2027-02-02","2027-02-16"]);
+  assert.equal(report.habits[0].best,3);
+  assert.equal(report.habits[0].category,"Personal");
+  gameTime="2027-02-19 12:00:00+07";
+  await request("dashboard");
+  const missed=(await request("activity")).habits[0];
+  assert.equal(missed.streak,0);
+  assert.equal(missed.best,3);
+  console.log("PASS private activity, category validation, duplicate prevention, schedule changes, archive and streak records");
 }
 
 async function verifySocial(api) {

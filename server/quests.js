@@ -14,18 +14,19 @@ function missedQuests(playerOnly) {
     FROM habits h JOIN users u ON u.id = h.user_id
     CROSS JOIN LATERAL generate_series(1, CURRENT_DATE - GREATEST(
       h.completed_at::date + 1,
+      h.resumed_on,
       CASE WHEN u.last_reset ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
              AND LEFT(u.last_reset, 4) <> '0000' THEN
         (LEFT(u.last_reset, 7) || '-01')::date + (RIGHT(u.last_reset, 2)::int - 1)
       END
     )) d(offset_days)
-    WHERE h.streak > 0 AND h.completed_at IS NOT NULL
+    WHERE NOT h.archived AND h.streak > 0 AND h.completed_at IS NOT NULL
       ${playerOnly ? "AND u.id = $1" : ""}
       AND EXTRACT(ISODOW FROM CURRENT_DATE - d.offset_days)::int = ANY(h.weekdays)
   ), quests AS (
     SELECT h.id, h.user_id, h.streak, COALESCE(MAX(m.shield_number), 0) AS missed_days
     FROM habits h LEFT JOIN missed_dates m ON m.id = h.id
-    ${playerOnly ? "WHERE h.user_id = $1" : ""}
+    WHERE NOT h.archived ${playerOnly ? "AND h.user_id = $1" : ""}
     GROUP BY h.id, h.user_id, h.streak
   )`;
 }
@@ -37,8 +38,8 @@ async function progress(db, userId, award = false) {
              date_trunc('week', CURRENT_DATE)::date AS monday
     )
     SELECT weekday, today::text, monday::text, current_setting('TimeZone') AS zone,
-      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND weekday = ANY(weekdays)) AS due,
-      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND weekday = ANY(weekdays)
+      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekday = ANY(weekdays)) AS due,
+      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekday = ANY(weekdays)
         AND completed_at::date = today) AS done,
       (SELECT COALESCE(sum(completed_count),0)::int FROM daily_activity
         WHERE user_id = ($1::int)::text AND activity_date BETWEEN monday AND today) AS total,
