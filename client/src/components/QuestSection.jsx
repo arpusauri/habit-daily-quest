@@ -1,8 +1,57 @@
 import { useState } from "react";
 import StreakIcon from "../assets/icons/check.svg?react";
 
+const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const everyDay = [1, 2, 3, 4, 5, 6, 7];
+const describe = days => days.length === 7 ? "Every day" : days.map(day => labels[day - 1]).join(" · ");
+
+function Weekdays({ days, onChange }) {
+  return (
+    <div role="group" aria-label="Repeat on" className="grid grid-cols-7 gap-1">
+      {everyDay.map(day => {
+        const selected = days.includes(day);
+        return (
+          <button key={day} type="button" aria-pressed={selected} disabled={selected && days.length === 1}
+            onClick={() => onChange(selected ? days.filter(d => d !== day) : [...days, day].sort())}
+            className="text-[11px] rounded-sm px-1 py-2 cursor-pointer font-bold text-muted bg-sunken aria-pressed:bg-action aria-pressed:text-white">
+            {labels[day - 1]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Missions({ progress }) {
+  return (
+    <section className="mt-5 border border-line bg-panel rounded-sm p-4">
+      <div className="flex flex-wrap justify-between items-center gap-1 mb-3">
+        <h2 className="text-sm font-black uppercase tracking-wide">Weekly missions</h2>
+        <span className="text-xs text-muted">Auto-awarded · Resets Monday ({progress.zone})</span>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {progress.weekly.map(({ id, name, count, goal, paid, gems }) => (
+          <div key={id}>
+            <div className="flex justify-between gap-1 text-xs font-bold">
+              <span>{name}</span><span className="text-brand">{paid ? "✓ " : "+"}{gems} gems</span>
+            </div>
+            <div className="flex gap-2 items-center mt-1">
+              <progress className="h-2 flex-1 w-0 accent-[var(--action)]" aria-label={name}
+                value={Math.min(count, goal)} max={goal} />
+              <span className="text-xs text-muted tabular-nums">{Math.min(count, goal)}/{goal}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 const QuestSection = ({
   habits,
+  progress,
+  showWeekly,
+  saveSchedule,
   newHabitName,
   setNewHabitName,
   addHabit,
@@ -13,7 +62,11 @@ const QuestSection = ({
   const [draggedHabit, setDraggedHabit] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("today");
+  const [days, setDays] = useState(everyDay);
+  const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const isDue = h => !progress || (h.weekdays ?? everyDay).includes(progress.weekday);
 
   const handleDragStart = (e, habit) => {
     setDraggedHabit(habit);
@@ -59,6 +112,7 @@ const QuestSection = ({
   };
 
   const filteredHabits = habits.filter((habit) => {
+    if (statusFilter !== "all" && !isDue(habit)) return false;
     if (
       searchQuery &&
       !habit.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -69,10 +123,12 @@ const QuestSection = ({
     return true;
   });
 
-  const activeCount = habits.filter((h) => !h.is_completed).length;
+  const due = habits.filter(isDue);
+  const activeCount = due.filter(h => !h.is_completed).length;
 
   return (
     <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 pb-12">
+      {progress && showWeekly && <Missions progress={progress} />}
       {/* Top Bar: Search + Filter */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mt-8 mb-4">
         <div className="relative flex-1">
@@ -95,18 +151,18 @@ const QuestSection = ({
         </div>
 
         <div
-          className="flex border rounded-sm p-1 shrink-0 bg-sunken border-line"
+          className="flex flex-wrap border rounded-sm p-1 shrink-0 bg-sunken border-line"
         >
-          {["all", "active", "completed"].map((f) => (
+          {["today", "active", "completed", "all"].map((f) => (
             <button
               key={f}
               type="button"
               onClick={() => setStatusFilter(f)}
-              className={`px-3 py-1.5 text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
+              className={`flex-1 whitespace-nowrap px-2 sm:px-3 py-1.5 text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
                 statusFilter === f ? "bg-action text-white" : "text-muted hover:text-copy"
               }`}
             >
-              {f}
+              {f === "all" ? "All quests" : f}
             </button>
           ))}
         </div>
@@ -116,30 +172,41 @@ const QuestSection = ({
       <div className="border rounded-sm bg-board border-line">
         {/* Column Header */}
         <div
-          className="flex items-center gap-2 px-4 py-3 border-b bg-sunken border-line"
+          className="flex flex-wrap items-center gap-2 px-4 py-3 border-b bg-sunken border-line"
         >
           <h2
             className="text-sm font-black uppercase tracking-wide text-copy"
           >
-            Daily Quests
+            {statusFilter === "all" ? "All" : progress ? labels[progress.weekday - 1] : "Daily"} Quests
           </h2>
           <span
             className="text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center bg-action"
           >
             {activeCount}
           </span>
+          <span className="sm:ml-auto text-xs font-bold text-brand">
+            {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
+              due.length ? `Perfect Day · ${due.length - activeCount}/${due.length} · +10 gems` : "Rest day"}
+          </span>
         </div>
 
         {/* Add Quest Row */}
         <form
-          onSubmit={addHabit}
-          className="flex gap-2 items-center p-3 border-b bg-panel border-line"
+          onSubmit={event => {
+            addHabit(event, days);
+            if (!newHabitName.trim()) return;
+            setStatusFilter(isDue({ weekdays: days }) ? "today" : "all");
+            setSearchQuery("");
+            setDays(everyDay);
+          }}
+          className="flex flex-wrap gap-2 items-center p-3 border-b bg-panel border-line"
         >
           <input
             type="text"
             value={newHabitName}
             onChange={(e) => setNewHabitName(e.target.value)}
-            placeholder="New daily quest..."
+            placeholder="New quest..."
+            maxLength={255}
             className="flex-1 min-w-0 px-3 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
           />
           <button
@@ -148,6 +215,10 @@ const QuestSection = ({
           >
             Add Quest
           </button>
+          <div className="w-full max-w-md">
+            <p className="text-xs font-semibold text-muted mb-1">Repeat · {describe(days)}</p>
+            <Weekdays days={days} onChange={setDays} />
+          </div>
         </form>
 
         {/* Habits List */}
@@ -158,7 +229,9 @@ const QuestSection = ({
             >
               {habits.length === 0
                 ? "No quests yet. Add one to get started!"
-                : "No quests match your search or filter."}
+                : !due.length && statusFilter === "today" && !searchQuery
+                  ? "No quests today. Open All quests to edit your schedule."
+                  : "No quests match your search or filter."}
             </div>
           ) : (
             filteredHabits.map((habit, index) => {
@@ -177,13 +250,13 @@ const QuestSection = ({
               return (
                 <div
                   key={habit.id}
-                  draggable
+                  draggable={editing?.id !== habit.id}
                   onDragStart={(e) => handleDragStart(e, habit)}
                   onDragOver={(e) => handleDragOver(e, index)}
                   onDragLeave={handleDragLeave}
                   onDrop={(e) => handleDrop(e, habit)}
                   onDragEnd={handleDragEnd}
-                  className={`p-5 border-l-4 border rounded-sm flex justify-between items-center transition-all cursor-move ${itemClasses}`}
+                  className={`p-3 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
                 >
                   <div className="text-left flex-1 min-w-0">
                     <h3
@@ -206,10 +279,18 @@ const QuestSection = ({
                       </span>
                       {habit.streak}
                     </p>
+                    <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
+                      disabled={saving || String(habit.id).startsWith("temp_")}
+                      aria-label={`Edit schedule for ${habit.name}`}
+                      onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay })}>
+                      {describe(habit.weekdays ?? everyDay)}
+                    </button>
                   </div>
 
                   <div className="flex gap-2 items-center ml-4 shrink-0">
-                    {!habit.is_completed ? (
+                    {!isDue(habit) ? (
+                      <span className="text-xs font-semibold text-muted">Rest day</span>
+                    ) : !habit.is_completed ? (
                       <button
                         type="button"
                         onClick={() => completeHabit(habit.id)}
@@ -234,6 +315,20 @@ const QuestSection = ({
                       ✕
                     </button>
                   </div>
+                  {editing?.id === habit.id && (
+                    <div className="w-full mt-4 border-t border-line pt-3">
+                      <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
+                      <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
+                        <button disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                        <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
+                          onClick={async () => {
+                            setSaving(true);
+                            if (await saveSchedule(habit.id, editing.days)) setEditing(null);
+                            setSaving(false);
+                          }}>Save schedule</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })

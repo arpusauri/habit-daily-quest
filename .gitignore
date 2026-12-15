@@ -28,6 +28,7 @@ node_modules/
 
 # environment variables
 .env
+.vapid
 
 # build logs
 npm-debug.log*

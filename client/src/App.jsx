@@ -4,6 +4,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 
 import QuestSection from "./components/QuestSection";
+import Settings from "./components/Settings";
 import Inventory from "./components/InventorySection";
 import ItemIndex from "./components/ItemIndex";
 import ShopSection from "./components/ShopSection";
@@ -11,7 +12,7 @@ import BannerOverlay from "./components/BannerOverlay";
 import LeaderboardSection from "./components/LearderboardSection";
 import HabitHeatmap from "./components/HabitHeatmap";
 import GachaOverlay from "./components/GachaOverlay";
-import { playSound } from "./utils/soundEngine";
+import { playSound as soundEffect } from "./utils/soundEngine";
 import { supabase } from "./supabaseClient";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
@@ -150,6 +151,16 @@ function App() {
   const playerRequestRef = useRef(null);
   const [activeTab, setActiveTab] = useState("quests");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsByPlayer, setSettingsByPlayer] = useState({});
+  const settingsKey = "quest-settings-" + userData.id;
+  const general = settingsByPlayer[settingsKey] ?? JSON.parse(localStorage.getItem(settingsKey))
+    ?? { sound: true, weekly: true };
+  const changeGeneral = values => {
+    localStorage.setItem(settingsKey, JSON.stringify(values));
+    setSettingsByPlayer(previous => ({ ...previous, [settingsKey]: values }));
+  };
+  const playSound = type => { if (general.sound) soundEffect(type); };
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef(null);
   const [loadedAccount, setLoadedAccount] = useState(null);
@@ -362,6 +373,9 @@ function App() {
 
         const { earnedGems, earnedExp } = data.rewardInfo;
         showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
+        for (const bonus of data.user.questProgress?.bonuses ?? []) {
+          showSuccess(bonus.name, `+${bonus.gems} bonus gems`, 4500);
+        }
 
         if (data.user.level > oldLevel) {
           setTimeout(() => playSound("level_up"), 100);
@@ -513,7 +527,23 @@ function App() {
     }
   };
 
-  const addHabit = (e) => {
+  const saveSchedule = async (id, weekdays) => {
+    try {
+      const response = await authFetch(`${API_URL}/api/habits/${id}/schedule`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ weekdays }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setHabits(previous => previous.map(h => h.id === id ? data.habit : h));
+      return true;
+    } catch (error) {
+      showWarning("Schedule", error.message || "Could not save schedule.");
+      return false;
+    }
+  };
+
+  const addHabit = (e, weekdays) => {
     e.preventDefault();
     if (!newHabitName.trim()) return;
 
@@ -521,6 +551,7 @@ function App() {
     const tempHabit = {
       id: tempId,
       name: newHabitName,
+      weekdays,
       streak: 0,
       is_completed: false,
     };
@@ -530,7 +561,7 @@ function App() {
     authFetch(`${API_URL}/api/habits`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newHabitName }),
+      body: JSON.stringify({ name: newHabitName, weekdays }),
     })
       .then((res) => res.json())
       .then((data) => {
@@ -869,6 +900,7 @@ function App() {
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
+                          setSettingsOpen(true);
                         }}
                         className="w-full text-left px-4 py-2.5 text-sm font-semibold text-muted hover:bg-highlight/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
@@ -985,6 +1017,9 @@ function App() {
           <main className="w-full flex-1 flex flex-col">
             {activeTab === "quests" && (
               <QuestSection
+                progress={userData.questProgress}
+                saveSchedule={saveSchedule}
+                showWeekly={general.weekly}
                 habits={habits}
                 newHabitName={newHabitName}
                 setNewHabitName={setNewHabitName}
@@ -1046,6 +1081,11 @@ function App() {
 
       {/* MODALS & OVERLAYS */}
       <NotificationOverlay notifications={notifications} />
+      {settingsOpen && (
+        <Settings key={settingsKey} general={general} changeGeneral={changeGeneral}
+          authFetch={authFetch} apiUrl={API_URL} zone={userData.questProgress?.zone}
+          storageKey={settingsKey + "-push"} onClose={() => setSettingsOpen(false)} />
+      )}
       {viewingPlayer && (
         <ShowcaseModal
           onClose={closeViewingPlayer}

@@ -1,3 +1,14 @@
-self.addEventListener("fetch", (event) => {
-  // Service worker aktif untuk bypass syarat PWA install
+self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
+
+self.addEventListener("push", event => {
+  const { title, body, kind } = event.data.json();
+  event.waitUntil(self.registration.showNotification(title, {
+    body, tag: kind, icon: "/pwa-192x192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true })
+    .then(windows => windows.length ? windows[0].focus() : self.clients.openWindow("/")));
 });

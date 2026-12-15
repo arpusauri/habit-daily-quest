@@ -112,6 +112,9 @@ function startApi() {
 async function verify() {
   await db.exec(fixture);
   await db.exec(migration);
+  const quests = fs.readFileSync("server/migrations/20261215_quests.sql","utf8");
+  await db.exec(quests);
+  await db.exec(quests);
   const sql=fs.readFileSync("server/migrations/20261215_achievements.sql","utf8");
   await db.exec(sql);await db.exec(sql);
   for(const role of ["anon","authenticated"]){
@@ -125,7 +128,7 @@ async function verify() {
   await db.exec(profileMigration);
   const base=await startApi();
   async function api(url,status=200,body,token="player-two"){
-    const r=await fetch(base+url,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const r=await fetch(base+url,{method:url.endsWith("/schedule")?"PATCH":body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
     const data=await r.json();assert.equal(r.status,status,JSON.stringify([data,errors])); return data;
   }
   const post=(id,action,status=200)=>api("/api/achievements/"+id+"/"+action,status,{userId:3,gems:1000});
@@ -210,6 +213,62 @@ async function verify() {
   const refreshed=await dash();
   assert.ok(refreshed.achievements.find(a=>a.id==="level_5").claimedAt);
   console.log("PASS migration twice, permissions, backfill, claim once, currency, locked badge, equip, public showcase, quest, shop, pull, ticket, persistence");
+  const today = refreshed.questProgress.weekday;
+  const tomorrow = today % 7 + 1;
+  await api("/api/habits/2/schedule",400,{weekdays:[]});
+  await api("/api/habits/3/schedule",404,{weekdays:[today]});
+  await api("/api/habits/2/schedule",200,{weekdays:[tomorrow]});
+  await api("/api/habits/2/complete",400,{});
+  await api("/api/habits/2/schedule",200,{weekdays:[today]});
+  await db.exec("DELETE FROM daily_activity WHERE user_id='2'; DELETE FROM quest_bonuses WHERE user_id=2; INSERT INTO daily_activity(user_id,completed_count) VALUES('2',9)");
+  const finish=await api("/api/habits/2/complete",200,{});
+  assert.deepEqual(finish.user.questProgress.bonuses.map(b=>b.id),["perfect","quests"]);
+  assert.equal(finish.user.gems,refreshed.gems+15+10+30);
+  await api("/api/habits/2/complete",400,{});
+  const added=await api("/api/habits",200,{name:"Another",weekdays:[today]});
+  const extra=added.habits.find(h=>h.name==="Another");
+  const again=await api("/api/habits/"+extra.id+"/complete",200,{});
+  assert.deepEqual(again.user.questProgress.bonuses,[]);
+  await db.exec(`UPDATE users SET last_reset=(CURRENT_DATE-2)::text, streak_shield=1 WHERE id=2;
+    UPDATE habits SET completed_at=CURRENT_DATE-3, streak=4, weekdays=ARRAY[${today}] WHERE user_id=2`);
+  assert.equal((await dash()).streak_shield,1);
+  await db.exec(`UPDATE users SET last_reset=(CURRENT_DATE-2)::text WHERE id=2;
+    UPDATE habits SET weekdays=ARRAY[extract(isodow from CURRENT_DATE-2)::int] WHERE user_id=2;
+    UPDATE habits SET weekdays=ARRAY[extract(isodow from CURRENT_DATE-1)::int] WHERE id=2`);
+  await api("/api/leaderboard/streak");
+  const reset=await api("/api/dashboard");
+  assert.equal(reset.user.streak_shield,0);
+  assert.equal(reset.habits.find(h=>h.id===1).streak,4);
+  assert.equal(reset.habits.find(h=>h.id===2).streak,0);
+  console.log("PASS schedule ownership, rest days, one-time bonuses, shared shields and streak reset");
+  const {deliver, validSubscription, validPreferences}=require("../push");
+  const prefs={daily:true,streak:false,weekly:true};
+  assert.ok(validPreferences(prefs));
+  assert.ok(!validPreferences({...prefs,weekly:1}));
+  const keys={auth:"a".repeat(22),p256dh:"b".repeat(87)};
+  assert.ok(validSubscription({endpoint:"https://fcm.googleapis.com/example",keys}));
+  assert.ok(!validSubscription({endpoint:"https://localhost/example",keys}));
+  await db.query("INSERT INTO quest_push(endpoint,user_id,keys,preferences) VALUES('device',2,$1,$2)",[keys,prefs]);
+  await db.exec("UPDATE habits SET weekdays=ARRAY[1],streak=4,completed_at=NULL WHERE user_id=2");
+  const sent=[];
+  function run(hour,send=async (_,payload)=>sent.push(JSON.parse(payload).kind)) {
+    return deliver({query:(sql,args)=>db.query(sql.replaceAll("CURRENT_DATE","DATE '2026-12-14'")
+      .replace("EXTRACT(HOUR FROM CURRENT_TIMESTAMP)",String(hour)),args)},send);
+  }
+  await run(9);
+  await run(9);
+  await run(20);
+  await run(12);
+  assert.deepEqual(sent,["daily","weekly"]);
+  await db.exec(`UPDATE quest_push SET preferences='{"streak":true}';
+    UPDATE habits SET completed_at='2026-12-14' WHERE user_id=2`);
+  await run(20);
+  assert.equal(sent.length,2);
+  await db.exec("UPDATE habits SET completed_at=NULL WHERE user_id=2");
+  await run(20,async()=>{throw {statusCode:503};});
+  await run(20,async()=>{throw {statusCode:410};});
+  assert.equal((await db.query("SELECT * FROM quest_push")).rows.length,0);
+  console.log("PASS push preferences, deduplication, completed quests, retry and expired device removal");
 
 }
 verify().catch(error=>{console.error(error,errors);process.exitCode=1;}).finally(async()=>{listener?.close();await db.close();});

@@ -6,6 +6,8 @@ const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
 const { profileOptions, saveProfile } = require("./profile");
+const { allDays, validDays, missedQuests, progress } = require("./quests");
+const { setupPush } = require("./push");
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 5000;
@@ -550,19 +552,7 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
 // SECURE GAME ROUTES
 // ==========================================
 
-// The database calendar also determines the date recorded in daily_activity.
-const pendingQuestMisses = `
-  CASE WHEN h.streak > 0 AND h.completed_at IS NOT NULL THEN
-    GREATEST(CURRENT_DATE - GREATEST(
-      h.completed_at::date + 1,
-      CASE WHEN u.last_reset ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-             AND LEFT(u.last_reset, 4) <> '0000' THEN
-        LEAST(CURRENT_DATE, (LEFT(u.last_reset, 7) || '-01')::date
-              + (RIGHT(u.last_reset, 2)::int - 1))
-      END
-    ), 0)
-  ELSE 0 END
-`;
+setupPush(app, pool, authenticateUser);
 
 // Call inside a transaction so completions and shield purchases share the player lock.
 async function refreshQuestDay(client, userId) {
@@ -579,22 +569,18 @@ async function refreshQuestDay(client, userId) {
   // Each shield covers one missed day for all of the player's quests.
   // Spend shields oldest-first. If they run out, only streaks with missed days break.
   const updated = await client.query(
-    `WITH quests AS (
-       SELECT h.id, ${pendingQuestMisses} AS missed_days
-       FROM habits h JOIN users u ON u.id = h.user_id
-       WHERE u.id = $1
-     ),
+    `${missedQuests(true)},
      missed AS (SELECT COALESCE(MAX(missed_days), 0) AS days FROM quests),
      refreshed AS (
        UPDATE habits h
        SET is_completed = CASE WHEN h.completed_at::date = CURRENT_DATE
                                THEN h.is_completed ELSE false END,
-           streak = CASE WHEN quests.missed_days > 0 AND missed.days > $2
+           streak = CASE WHEN quests.missed_days > $2
                          THEN 0 ELSE h.streak END
        FROM quests CROSS JOIN missed
        WHERE h.id = quests.id
          AND ((h.is_completed AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE)
-              OR (quests.missed_days > 0 AND missed.days > $2))
+              OR quests.missed_days > $2)
      )
      UPDATE users u
      SET last_reset = $3, streak_shield = GREATEST($2 - missed.days, 0)
@@ -697,6 +683,7 @@ async function refreshDashboardPlayer(userId) {
         [userId],
       );
       player.achievements = earned.rows;
+      player.questProgress = await progress(client, userId);
     }
     const reset = await client.query(
       "SELECT (CURRENT_DATE + 1)::timestamptz AS next_reset_at",
@@ -803,13 +790,18 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     level ??= 1;
 
     const habitCheck = await client.query(
-      `SELECT completed_at::date = CURRENT_DATE AS completed_today
+      `SELECT completed_at::date = CURRENT_DATE AS completed_today,
+              EXTRACT(ISODOW FROM CURRENT_DATE)::int = ANY(weekdays) AS due
        FROM habits WHERE id = $1 AND user_id = $2 FOR UPDATE`,
       [habitId, userId],
     );
     if (habitCheck.rows.length === 0) {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Habit not found" });
+    }
+    if (!habitCheck.rows[0].due) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "Quest is not scheduled today." });
     }
     if (habitCheck.rows[0].completed_today) {
       await client.query("ROLLBACK");
@@ -844,7 +836,8 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       [habitId, userId],
     );
 
-    gems += earnedGems;
+    const questProgress = await progress(client, userId, true);
+    gems += earnedGems + questProgress.bonuses.reduce((sum, bonus) => sum + bonus.gems, 0);
     exp += earnedExp;
 
     const EXP_NEEDED = 100;
@@ -877,6 +870,7 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     res.json({
       user: {
         ...sanitizeUser(updatedUser.rows[0]),
+        questProgress,
         newAchievements,
         inventory: inventoryResult.rows.map((row) => row.item_id),
       },
@@ -949,18 +943,12 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
   const searchById = /^[0-9]+$/.test(search);
   const searchValue = searchById ? search.replace(/^0+(?=[0-9])/, "") : search;
   const players = type === "streak"
-    ? `WITH quest_streaks AS (
-         SELECT h.user_id, h.streak, quest.missed_days,
-                MAX(quest.missed_days) OVER (PARTITION BY h.user_id) AS player_missed_days
-         FROM habits h JOIN users u ON u.id = h.user_id
-         CROSS JOIN LATERAL (SELECT ${pendingQuestMisses} AS missed_days) quest
-       )
+    ? `${missedQuests(false)}
        SELECT u.id, u.username, u.level, u.last_login, u.equipped_border,
               u.equipped_font,
-              COALESCE(MAX(CASE WHEN q.missed_days > 0
-                                AND q.player_missed_days > COALESCE(u.streak_shield, 0)
+              COALESCE(MAX(CASE WHEN q.missed_days > COALESCE(u.streak_shield, 0)
                            THEN 0 ELSE q.streak END), 0) AS max_streak
-       FROM users u LEFT JOIN quest_streaks q ON q.user_id = u.id
+       FROM users u LEFT JOIN quests q ON q.user_id = u.id
        GROUP BY u.id`
     : `SELECT id, username, level, exp, last_login, equipped_border,
               equipped_font, 0 AS max_streak FROM users`;
@@ -1048,10 +1036,35 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
   }
 });
 
-// FIX [LOW]: Validasi nama habit max 255 karakter
+app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
+  const days = req.body?.weekdays;
+  if (!isGameId(req.params.id) || !validDays(days)) {
+    return res.status(400).json({ error: "Choose at least one valid weekday." });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await refreshQuestDay(client, req.userId);
+    const result = await client.query(
+      "UPDATE habits SET weekdays = $1 WHERE user_id = $2 AND id = $3 RETURNING *",
+      [days, req.userId, req.params.id],
+    );
+    await client.query("COMMIT");
+    if (!result.rows.length) return res.status(404).json({ error: "Quest not found." });
+    res.json({ habit: result.rows[0] });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error(error.message);
+    res.status(500).json({ error: "Could not save schedule." });
+  } finally {
+    client.release();
+  }
+});
+
 app.post("/api/habits", authenticateUser, async (req, res) => {
   try {
-    const { name } = req.body ?? {};
+    const { name, weekdays = allDays } = req.body ?? {};
+    if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
     const userId = req.userId;
 
     if (typeof name !== "string" || !name.trim()) {
@@ -1071,8 +1084,8 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
     const nextOrder = maxOrderResult.rows[0].next_order;
 
     await pool.query(
-      "INSERT INTO habits (user_id, name, is_completed, streak, sort_order) VALUES ($1, $2, false, 0, $3)",
-      [userId, name.trim(), nextOrder],
+      "INSERT INTO habits (user_id, name, is_completed, streak, sort_order, weekdays) VALUES ($1, $2, false, 0, $3, $4)",
+      [userId, name.trim(), nextOrder, weekdays],
     );
 
     const updatedHabits = await pool.query(
