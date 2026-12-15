@@ -1,6 +1,7 @@
 import { useState } from "react";
 import QuestDialog from "./QuestDialog";
 import WeeklyBoss from "./WeeklyBoss";
+import PartyPanel from "./PartyPanel";
 import StreakIcon from "../assets/icons/check.svg?react";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -50,6 +51,7 @@ function Missions({ progress }) {
 }
 
 const QuestSection = ({
+  partyProps,
   player,
   claimBoss,
   habits,
@@ -134,7 +136,7 @@ const QuestSection = ({
   const activeCount = due.filter(h => !h.is_completed).length;
 
   const missions = showWeekly && progress?.weekly;
-  const hasExtras = !focusMode && (player.boss || missions);
+  const hasExtras = !focusMode && (player.boss || missions || partyProps);
   const sidebar = hasExtras && !collapsed;
 
   return (
@@ -379,6 +381,7 @@ const QuestSection = ({
                 </QuestDialog>
               )}
             </>}
+            {partyProps && <PartyPanel key={player.id} {...partyProps} />}
           </aside>
         )}
       </div>

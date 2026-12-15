@@ -299,6 +299,46 @@ function App() {
 
   const announceDashboardUnlocks = useEffectEvent(announceAchievements);
   const accountId = session?.user?.id;
+  const syncSocialGems = useCallback((id, gems) => {
+    setUserData(prev => prev.id === id && prev.gems !== gems ? { ...prev, gems } : prev);
+  }, []);
+
+  useEffect(() => {
+    if (!accountId || loadedAccount !== accountId || !userData.id) return;
+    const controller = new AbortController();
+    let checking = false;
+    async function checkCheers() {
+      if (checking || document.hidden) return;
+      checking = true;
+      try {
+        const response = await authFetch(API_URL + "/api/social/inbox", {
+          method: "POST", signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const { cheers, gems } = await response.json();
+        if (controller.signal.aborted || !cheers.length) return;
+        const from = cheers.length === 1 ? cheers[0].username : cheers.length + " cheers";
+        const earned = cheers.reduce((sum, cheer) => sum + cheer.gems, 0);
+        syncSocialGems(userData.id, gems);
+        showSuccess("Daily cheers", (cheers.length === 1 ? from + " cheered you on!" : from + " from friends!") +
+          (earned ? " +" + earned + " gems" : ""), 4500);
+      } catch (error) {
+        if (!controller.signal.aborted) console.warn("Could not check cheers", error);
+      } finally {
+        checking = false;
+      }
+    }
+    const first = setTimeout(checkCheers, 0);
+    const timer = setInterval(checkCheers, 60000);
+    document.addEventListener("visibilitychange", checkCheers);
+    return () => {
+      controller.abort();
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkCheers);
+    };
+  }, [accountId, loadedAccount, userData.id, authFetch, showSuccess, syncSocialGems]);
+
   useEffect(() => {
     if (!accountId) return;
 
@@ -1035,6 +1075,8 @@ function App() {
           <main className="w-full flex-1 flex flex-col">
             {activeTab === "quests" && (
               <QuestSection
+                partyProps={{ apiUrl: API_URL, authFetch, currentUserId: userData.id,
+                  onSocialGems: syncSocialGems, refreshTrigger: activityTrigger }}
                 player={userData}
                 claimBoss={claimBoss}
                 progress={userData.questProgress}
@@ -1071,6 +1113,7 @@ function App() {
 
             {activeTab === "leaderboard" && (
               <LeaderboardSection
+                onSocialGems={syncSocialGems}
                 apiUrl={API_URL}
                 authFetch={authFetch}
                 onViewPlayer={handleViewPlayer}

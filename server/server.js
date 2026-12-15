@@ -8,6 +8,9 @@ const { createClient } = require("@supabase/supabase-js");
 const { profileOptions, saveProfile } = require("./profile");
 const { allDays, validDays, missedQuests, progress } = require("./quests");
 const { setupPush } = require("./push");
+const { setupFriends } = require("./friends");
+const { setupSocial } = require("./social");
+const { setupParties } = require("./parties");
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 5000;
@@ -891,6 +894,16 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
 
     const newAchievements = await recordAchievements(client, userId);
     if (boss.strike) newAchievements.push(...await unlockBossBadges(client, userId, stats, boss));
+    await client.query(`INSERT INTO social_completions
+      (player_id, game_day, happened_at, perfect, new_level, boss_name, party_id)
+      VALUES ($1,CURRENT_DATE,CURRENT_TIMESTAMP,$2,$3,$4,(
+        SELECT p.id FROM quest_party_members m JOIN quest_parties p ON p.id=m.party_id
+        WHERE m.player_id=$1 AND m.joined AND m.monday=date_trunc('week',CURRENT_DATE)::date
+          AND p.started_at<=CURRENT_TIMESTAMP
+      ))`,
+      [userId, questProgress.bonuses.some(b => b.id === "perfect"),
+        level > (user.level ?? 1) ? level : null,
+        boss.strike && boss.damage === boss.hp ? boss.name : null]);
     await client.query("COMMIT");
 
     res.json({
@@ -946,6 +959,9 @@ app.get("/api/activity-history", authenticateUser, async (req, res) => {
 });
 
 const LEADERBOARD_PAGE_SIZE = 10;
+setupFriends(app, pool, authenticateUser, isGameId);
+setupSocial(app, pool, authenticateUser, isGameId);
+setupParties(app, pool, authenticateUser, isGameId);
 
 app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
   const { type } = req.params;
@@ -953,8 +969,9 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
     return res.status(404).json({ error: "Leaderboard tidak ditemukan." });
   }
 
-  const { page: rawPage = "1", q: rawSearch = "" } = req.query;
+  const { page: rawPage = "1", q: rawSearch = "", scope = "global" } = req.query;
   if (
+    !["global", "friends"].includes(scope) ||
     typeof rawPage !== "string" || !/^[1-9][0-9]*$/.test(rawPage) ||
     typeof rawSearch !== "string" || rawSearch.trim().length > 50
   ) {
@@ -979,6 +996,10 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
        GROUP BY u.id`
     : `SELECT id, username, level, exp, last_login, equipped_border,
               equipped_font, 0 AS max_streak FROM users`;
+  const audience = scope === "friends" ? `WHERE players.id = $1 OR players.id IN (
+    SELECT CASE WHEN sender_id=$1 THEN recipient_id ELSE sender_id END
+    FROM friendships WHERE accepted_at IS NOT NULL AND (sender_id=$1 OR recipient_id=$1)
+  )` : "";
   const rank = type === "streak"
     ? "ROW_NUMBER() OVER (ORDER BY max_streak DESC, level DESC, id ASC)"
     : "RANK() OVER (ORDER BY level DESC, COALESCE(exp, 0) DESC)";
@@ -986,7 +1007,7 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
   try {
     const result = await pool.query(
       `WITH players AS (${players}),
-       ranked AS (SELECT players.*, ${rank} AS player_rank FROM players),
+       ranked AS (SELECT players.*, ${rank} AS player_rank FROM players ${audience}),
        page AS (
          SELECT * FROM ranked
          WHERE $2 = '' OR CASE WHEN $3::boolean THEN id::text = $2
@@ -1005,7 +1026,7 @@ app.get("/api/leaderboard/:type", authenticateUser, async (req, res) => {
     );
     const { leaderboard, standing } = result.rows[0];
 
-    res.json({
+    res.set("Cache-Control", "private, no-store").json({
       leaderboard: leaderboard.slice(0, LEADERBOARD_PAGE_SIZE),
       hasNextPage: leaderboard.length > LEADERBOARD_PAGE_SIZE,
       standing,

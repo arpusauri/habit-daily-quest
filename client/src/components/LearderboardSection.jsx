@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import FriendManager from "./FriendManager";
+import SocialSection from "./SocialSection";
 
 import LeftArrowIcon from "../assets/icons/left-arrow.svg?react";
 import RightArrowIcon from "../assets/icons/right-arrow.svg?react";
@@ -18,8 +20,32 @@ function StreakBadge({ days }) {
   );
 }
 
-const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser, currentUserId }) => {
+const LeaderboardSection = (props) => {
+  const [scope, setScope] = useState("global");
+  const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState("level");
+  return (
+    <div className="flex flex-col flex-1">
+      <header className="flex flex-wrap justify-between gap-2 items-center border-b border-line bg-panel px-3 sm:px-6 py-2">
+        <div className="flex gap-1 p-1 bg-sunken rounded-sm">
+          {["global", "friends", "social"].map(value => (
+            <button key={value} aria-pressed={scope === value} onClick={() => setScope(value)}
+              className="px-2 sm:px-3 py-2 text-xs font-bold capitalize cursor-pointer rounded-sm text-muted aria-pressed:bg-panel aria-pressed:text-brand aria-pressed:shadow-sm">
+              {value}
+            </button>
+          ))}
+        </div>
+        <FriendManager {...props} onChange={() => setRevision(n => n + 1)} />
+      </header>
+      {scope === "social" ?
+        <SocialSection key={props.currentUserId} {...props} revision={revision} /> :
+        <Rankings key={scope === "friends" ? "friends-" + revision : "global"}
+          {...props} scope={scope} tab={tab} setTab={setTab} />}
+    </div>
+  );
+};
+
+const Rankings = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser, currentUserId, scope, tab, setTab }) => {
   const [leaderboard, setLeaderboard] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -47,7 +73,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
       setLoading(true);
       setLoadError(false);
       try {
-        const params = new URLSearchParams({ page, q: search });
+        const params = new URLSearchParams({ page, q: search, scope });
         const response = await authFetch(
           `${apiUrl}/api/leaderboard/${tab}?${params}`,
           { signal: request.signal },
@@ -73,7 +99,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
       clearTimeout(timer);
       request.abort();
     };
-  }, [apiUrl, authFetch, page, search, tab, refreshTrigger, currentUser?.level, currentUser?.exp]);
+  }, [apiUrl, authFetch, page, search, tab, scope, refreshTrigger, currentUser?.level, currentUser?.exp]);
 
   const getRankBadge = (index) => {
     const actualRank = (page - 1) * ITEMS_PER_PAGE + index + 1;
@@ -146,7 +172,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
         </aside>
 
         {/* ── CONTENT ── */}
-        <div className="flex-1 min-w-0 p-6">
+        <div className="flex-1 min-w-0 p-3 sm:p-6">
           <div className="relative mb-4 sm:hidden">
             <input
               type="text"
@@ -191,7 +217,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                 className="flex items-center gap-2 mb-5 pt-2"
               >
                 <h3 className="text-lg font-black text-copy">
-                  {tab === "level" ? "Top Level" : "Top Streak"}
+                  {scope === "friends" && "Friends · "}{tab === "level" ? "Top Level" : "Top Streak"}
                 </h3>
               </div>
 
@@ -214,7 +240,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                   {leaderboard.map((player, index) => (
                     <div
                       key={player.id || index}
-                      onClick={() => onViewPlayer && onViewPlayer(player.id, player.player_rank, tab)}
+                      onClick={() => onViewPlayer && onViewPlayer(player.id, player.player_rank, scope === "friends" ? "friends-" + tab : tab)}
                       className={`flex items-center justify-between p-3 border rounded-lg hover:border-highlight hover:bg-tint/50 cursor-pointer transition-all ${
                         player.id === currentUserId
                           ? "bg-tint/30 border-highlight"
@@ -254,7 +280,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
                   ))}
 
                   {/* KONTROL PAGING */}
-                  {!search && (
+                  {(page > 1 || hasNextPage) && (
                     <div className="flex items-center justify-center gap-4 pt-6 mt-4 border-t border-line">
                       <button
                         disabled={page === 1}
@@ -312,7 +338,7 @@ const LeaderboardSection = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, c
               <div className="flex items-center justify-between mb-6">
                 <div>
                   <p className="text-xs text-muted font-medium mb-1">
-                    Current Rank
+                    {scope === "friends" ? "Rank among friends" : "Current Rank"}
                   </p>
                   <p className="text-4xl font-black text-brand">
                     {standing ? `#${standing.rank}` : loading ? "..." : "N/A"}

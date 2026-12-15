@@ -105,7 +105,9 @@ function startApi() {
         case "@supabase/supabase-js":
           return {createClient:()=>({auth:{getUser:async token=>({
             data:{user:token==="player-two" ? {id:"00000000-0000-4000-8000-000000000002"} :
-              token==="cycle" ? {id:"00000000-0000-4000-8000-000000000004"} : null}
+              token==="cycle" ? {id:"00000000-0000-4000-8000-000000000004"} :
+              token==="five" ? {id:"00000000-0000-4000-8000-000000000005"} :
+              token==="seven" ? {id:"00000000-0000-4000-8000-000000000007"} : null}
           })}})};
         default: return fromServer(name);
       }
@@ -143,6 +145,22 @@ async function verify() {
   const profileMigration = fs.readFileSync("server/migrations/20261215_profile_customization.sql","utf8");
   await db.exec(profileMigration);
   await db.exec(profileMigration);
+  const friends=fs.readFileSync("server/migrations/20261215_friends.sql","utf8");
+  await db.exec(friends);
+  await db.exec(friends);
+  const social=fs.readFileSync("server/migrations/20261215_social.sql","utf8");
+  await db.exec(social);
+  await db.exec(social);
+  const parties=fs.readFileSync("server/migrations/20261215_parties.sql","utf8");
+  await db.exec(parties);
+  await db.exec(parties);
+  for(const role of ["anon","authenticated"]){
+    await db.exec("SET ROLE "+role);
+    await assert.rejects(db.query("SELECT * FROM friendships"),/permission denied/);
+    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members"])
+      await assert.rejects(db.query("SELECT * FROM "+table),/permission denied/);
+    await db.exec("RESET ROLE");
+  }
   const base=await startApi();
   async function api(url,status=200,body,token="player-two"){
     const r=await fetch(base+url,{method:url.endsWith("/schedule")?"PATCH":body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -382,7 +400,184 @@ async function verify() {
   await run(20,async()=>{throw {statusCode:410};});
   assert.equal((await db.query("SELECT * FROM quest_push")).rows.length,0);
   console.log("PASS push preferences, deduplication, completed quests, retry and expired device removal");
+  await verifyFriends(api);
   await verifyBossCycle((url,status,body)=>api(url,status,body,"cycle"));
+  await verifySocial(api);
+}
+
+async function verifySocial(api) {
+  gameTime="2027-01-17 07:00:00+07";
+  const state=(token)=>api("/api/social",200,undefined,token);
+  const post=(path,status=200,token)=>api("/api/"+path,status,{},token);
+  const cheer=(target,status,token)=>post("social/cheer/"+target,status,token);
+  const inbox=token=>post("social/inbox",200,token);
+  const party=async token=>api("/api/party",200,undefined,token);
+  let id;
+  const act=(action,status=200,token,target)=>api("/api/party/"+action,status,{id,target},token);
+  await api("/api/social",401,undefined,"invalid");
+  await cheer(4,409);
+  await post("friends/4/request");
+  assert.deepEqual((await state()).partners,[]);
+  await cheer(4,409);
+  await post("friends/2/accept",200,"cycle");
+  const before=await state();
+  const other=await state("cycle");
+  assert.deepEqual((await party()).invites,[]);
+  assert.equal((await party()).party,undefined);
+  await act("create");
+  id=(await party()).party.id;
+  await act("create",409);
+  await act("start",409);
+  await act("invite",409,undefined,3);
+  await act("invite",200,undefined,4);
+  assert.equal((await party("cycle")).invites[0].id,id);
+  await post("friends/4/remove");
+  assert.equal((await party()).party.members.length,1);
+  await post("friends/4/request");
+  await post("friends/2/accept",200,"cycle");
+  await act("accept",409,"cycle");
+  await act("invite",200,undefined,4);
+  await act("decline",200,"cycle");
+  await act("accept",409,"cycle");
+  await act("invite",200,undefined,4);
+  await act("accept",200,"cycle");
+  await act("start",409,"cycle");
+  await act("create",409,"cycle");
+  await act("start");
+  assert.equal((await party()).party.hp,20);
+  await act("invite",409,undefined,4);
+  assert.deepEqual(await cheer(4),{count:1,earned:2});
+  await cheer(4,409);
+  assert.equal((await state()).gems,before.gems+2);
+  assert.equal((await state("cycle")).gems,other.gems+5);
+  assert.equal((await inbox("cycle")).cheers[0].gems,5);
+  assert.equal((await inbox("cycle")).cheers.length,0);
+  assert.equal((await state("cycle")).partners[0].received,true);
+  await cheer(2,200,"cycle");
+  gameTime="2027-01-17 08:00:00+07";
+  const add=await api("/api/habits",200,{name:"Private morning run"});
+  const habit=add.habits.find(h=>h.name==="Private morning run");
+  await db.query("UPDATE habits SET weekdays=ARRAY[1] WHERE user_id=2 AND id<>$1",[habit.id]);
+  await post("habits/"+habit.id+"/complete");
+  await act("claim",409);
+  const peerState=await state("cycle");
+  assert.equal((await party("cycle")).party.damage,10);
+  assert.equal(peerState.feed[0].perfect,true);
+  assert.ok(!JSON.stringify(peerState).includes("Private morning run"));
+  const peerHabit=(await api("/api/dashboard",200,undefined,"cycle")).habits[0];
+  await post("habits/"+peerHabit.id+"/complete",200,"cycle");
+  const win=await state();
+  assert.equal((await party()).party.damage,20);
+  assert.equal((await act("claim")).gems,win.gems+50);
+  await act("claim",409);
+  await act("claim",200,"cycle");
+  assert.equal((await party()).party.claimed,true);
+  await act("leave",200,"cycle");
+  assert.equal((await party()).party.damage,20);
+  assert.equal((await party("cycle")).party,undefined);
+  await post("friends/4/remove");
+  assert.deepEqual((await state()).feed,[]);
+  assert.deepEqual((await state()).partners,[]);
+  await cheer(4,409);
+  gameTime="2027-01-17 09:00:00+07";
+  await post("friends/4/request");
+  await post("friends/2/accept",200,"cycle");
+  assert.equal((await party("cycle")).party,undefined);
+  assert.deepEqual((await state()).feed,[]);
+  await cheer(4,409);
+  await post("friends/4/remove");
+  gameTime="2027-01-18 00:00:00+07";
+  await db.exec(`INSERT INTO friendships(sender_id,recipient_id,accepted_at)
+    SELECT 2,n,'2027-01-17 10:00:00+07' FROM generate_series(4,10) n`);
+  const reset=await state();
+  assert.equal((await party()).party,undefined);
+  assert.ok(reset.partners.every(p=>!p.cheered && !p.received));
+  await act("claim",409);
+  await act("create");
+  id=(await party()).party.id;
+  for(const uid of [4,5,6]) await act("invite",200,undefined,uid);
+  await act("invite",409,undefined,7);
+  await act("remove",200,undefined,6);
+  await act("invite",200,undefined,7);
+  await act("accept",200,"cycle");
+  await act("accept",200,"five");
+  await act("accept",200,"seven");
+  await act("start");
+  const full=(await party()).party;
+  assert.equal(full.hp,280);
+  assert.equal(full.damage,0);
+  assert.equal(full.claimed,false);
+  assert.equal(full.members.length,4);
+  await db.query(`INSERT INTO social_completions(player_id,game_day,happened_at,perfect,party_id)
+    SELECT 2,'2027-01-18','2027-01-18 00:00:00+07',false,$1 FROM generate_series(1,28)`,[id]);
+  await act("claim",409);
+  await db.query(`INSERT INTO social_completions(player_id,game_day,happened_at,perfect,party_id)
+    VALUES (4,'2027-01-18','2027-01-18 00:00:00+07',false,$1)`,[id]);
+  await act("claim",409,"five");
+  const paid=await act("claim");
+  assert.deepEqual(await cheer("all"),{count:7,earned:10});
+  await cheer("all",409);
+  assert.equal(paid.gems,reset.gems+50);
+  assert.equal((await state()).gems,paid.gems+10);
+  await db.exec(`INSERT INTO friend_cheers(sender_id,recipient_id,game_day,sent_at,sender_gems,recipient_gems)
+    SELECT n,2,'2027-01-18','2027-01-18 00:00:00+07',2,5 FROM generate_series(5,9) n`);
+  await cheer(2,200,"cycle");
+  assert.equal((await state()).gems,paid.gems+10);
+  assert.equal((await inbox()).cheers.reduce((sum,c)=>sum+c.gems,0),25);
+  console.log("PASS cheer caps, inbox, cheer back/all, private feed, party invites, membership, 2–4 player progress, claims and Monday reset");
+}
+
+async function verifyFriends(api) {
+  const send=(id,action,status=200,token="player-two")=>
+    api("/api/friends/"+id+"/"+action,status,{userId:3},token);
+  const list=async token=>(await api("/api/friends",200,undefined,token)).connections;
+  const board=(type,query="",token="player-two")=>
+    api("/api/leaderboard/"+type+"?scope=friends"+query,200,undefined,token);
+  await api("/api/friends",401,undefined,"invalid");
+  await send(4,"request",401,"invalid");
+  await send(2,"request",400);
+  await send("oops","request",400);
+  await send(999,"request",409);
+  await send(4,"request");
+  await send(4,"request",409);
+  await send(2,"request",409,"cycle");
+  assert.equal((await list())[0].status,"sent");
+  const incoming=await list("cycle");
+  assert.equal(incoming[0].status,"received");
+  assert.deepEqual(Object.keys(incoming[0]).sort(),["id","level","status","username"]);
+  await send(4,"accept",409);
+  await send(4,"decline",409);
+  await send(2,"cancel",409,"cycle");
+  await send(4,"remove",409);
+  assert.deepEqual((await board("level")).leaderboard.map(p=>p.id),[2]);
+  await send(4,"cancel");
+  assert.deepEqual(await list("cycle"),[]);
+  await send(4,"request");
+  await send(2,"decline",200,"cycle");
+  assert.deepEqual(await list(),[]);
+  await send(4,"request");
+  await send(2,"accept",200,"cycle");
+  await send(2,"accept",409,"cycle");
+  await send(4,"cancel",409);
+  await send(2,"decline",409,"cycle");
+  assert.equal((await list())[0].status,"friends");
+  assert.equal((await list("cycle"))[0].status,"friends");
+  for(const type of ["level","streak"]){
+    const result=await board(type);
+    assert.deepEqual(result.leaderboard.map(p=>p.id).sort(),[2,4]);
+    assert.equal(result.standing.rank,1);
+    const filtered=await board(type,"&q=4");
+    assert.equal(filtered.leaderboard[0].player_rank,2);
+    assert.equal(filtered.standing.rank,1);
+    assert.equal((await board(type,"","cycle")).standing.rank,2);
+    assert.deepEqual((await board(type,"&q=3")).leaderboard,[]);
+    assert.equal((await api("/api/leaderboard/"+type)).leaderboard.length,10);
+  }
+  await api("/api/leaderboard/level?scope=other",400);
+  await send(2,"remove",200,"cycle");
+  assert.deepEqual(await list(),[]);
+  assert.equal((await board("level")).leaderboard.length,1);
+  console.log("PASS private friend requests, permissions, consent, removal and scoped level/streak ranks");
 }
 
 async function verifyBossCycle(request) {

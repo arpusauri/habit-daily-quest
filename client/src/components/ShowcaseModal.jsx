@@ -176,7 +176,8 @@ function PlayerCard({ player, onClose, initialTab, onAchievement, onSave, draft,
             {player.leaderboardRank && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-tint px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-brand">
                 <Icon name="trophy" />
-                {player.board === "streak" ? "Streak" : "Rank"} #{player.leaderboardRank}
+                {player.board?.startsWith("friends-") && "Friends · "}
+                {player.board?.endsWith("streak") ? "Streak" : "Rank"} #{player.leaderboardRank}
               </span>
             )}
           </div>
