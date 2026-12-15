@@ -278,6 +278,9 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
                         <h4 className="font-bold text-xs text-copy mb-1.5">
                           {ITEM_NAME_MAP[itemId] || itemId}
                         </h4>
+                        {userData.itemBonuses?.[itemId] && (
+                          <p className="mb-1 text-xs font-bold text-brand">+{userData.itemBonuses[itemId]}% boss damage</p>
+                        )}
                         {extra && <p className="mb-1 text-[11px] font-semibold text-brand">+ {extra}</p>}
                         <div className="flex flex-wrap justify-center gap-1">
                           {bannerType && (

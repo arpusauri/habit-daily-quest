@@ -1,4 +1,16 @@
-# Quest board v1.1
+# Quest board v1.2
+
+## Weekly boss rollout
+
+After the v1.1 quest and achievement migrations, apply [20261215_boss.sql](migrations/20261215_boss.sql) before deploying the server and client together. The migration adds weekly results, ticket balances, four achievement definitions and a stats function. The first hit after deployment starts the fight. Previous completions do not deal retroactive damage.
+
+Bosses rotate every Monday in the game time zone, starting with Verdant Slime King on December 14, 2026. The first hit locks HP at 70% of the remaining scheduled base damage, rounded up. Count today through Sunday at 10 per scheduled quest and 25 per scheduled day. Each completion also adds 20 for a multiple of seven in that habit’s streak and 30 per newly earned weekly mission. A Perfect Day adds 25 once. Equipment adds up to 30%, and a 10% critical chance doubles the whole hit. Lifetime damage excludes overkill.
+
+Claim a victory before Monday for 150 gems, 50 shards and one standard gacha ticket. Tickets carry over. The free pull button in the shop spends one ticket. Shard purchases remain separate.
+
+Existing push subscribers can enable Weekly boss in Settings. The reminder job checks for a new boss Monday at 09:00, victory on the next run while unclaimed, expiry Sunday at 00:00 and unclaimed rewards Sunday at 18:00. Use the v1.1 scheduler below.
+
+## Quest board v1.1
 
 Apply [20261215_quests.sql](migrations/20261215_quests.sql) in the game database after the existing migrations and before rolling out the API. Run `npm ci` in `server`. Deploy the API and client together. Existing quests default to every day. The game uses the PostgreSQL session time zone for weekday selection, reset, mission periods and reminders.
 

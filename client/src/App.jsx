@@ -374,6 +374,7 @@ function App() {
         const { earnedGems, earnedExp } = data.rewardInfo;
         showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
         for (const bonus of data.user.questProgress?.bonuses ?? []) {
+          if (general.focusMode && bonus.id !== "perfect") continue;
           showSuccess(bonus.name, `+${bonus.gems} bonus gems`, 4500);
         }
 
@@ -527,6 +528,18 @@ function App() {
     }
   };
 
+  const updatePreview = boss => setUserData(current =>
+    boss && current.id === userData.id && !current.boss?.damage ? { ...current, boss } : current);
+
+  const claimBoss = async () => {
+    const week = userData.boss.week;
+    const response = await authFetch(`${API_URL}/api/boss/${week}/claim`, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    setUserData(current => current.id === data.id && current.boss?.week === week
+      ? { ...current, ...data, boss: { ...current.boss, claimed: true } } : current);
+  };
+
   const saveSchedule = async (id, weekdays) => {
     try {
       const response = await authFetch(`${API_URL}/api/habits/${id}/schedule`, {
@@ -536,6 +549,7 @@ function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setHabits(previous => previous.map(h => h.id === id ? data.habit : h));
+      updatePreview(data.boss);
       return true;
     } catch (error) {
       showWarning("Schedule", error.message || "Could not save schedule.");
@@ -571,6 +585,7 @@ function App() {
           return;
         }
         setHabits(data.habits);
+        updatePreview(data.boss);
       })
       .catch((err) => {
         console.error("Error adding habit:", err);
@@ -596,6 +611,7 @@ function App() {
           return;
         }
         setHabits(data.habits);
+        updatePreview(data.boss);
       })
       .catch((err) => {
         console.error("Error deleting habit:", err);
@@ -1017,9 +1033,12 @@ function App() {
           <main className="w-full flex-1 flex flex-col">
             {activeTab === "quests" && (
               <QuestSection
+                player={userData}
+                claimBoss={claimBoss}
                 progress={userData.questProgress}
                 saveSchedule={saveSchedule}
                 showWeekly={general.weekly}
+                focusMode={general.focusMode}
                 habits={habits}
                 newHabitName={newHabitName}
                 setNewHabitName={setNewHabitName}
@@ -1065,6 +1084,7 @@ function App() {
                 authFetch={authFetch}
                 userData={userData}
                 onRedeemSuccess={(updatedUser) => applyPlayerUpdate(updatedUser, "shop")}
+                onUseTicket={() => rollGacha({ endpoint: "/api/shop/use-ticket", requireGems: false })}
                 onBuyTicket={() => {
                   rollGacha({
                     endpoint: "/api/shop/buy-ticket",

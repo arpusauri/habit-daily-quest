@@ -1,4 +1,6 @@
 import { useState } from "react";
+import QuestDialog from "./QuestDialog";
+import WeeklyBoss from "./WeeklyBoss";
 import StreakIcon from "../assets/icons/check.svg?react";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -24,12 +26,12 @@ function Weekdays({ days, onChange }) {
 
 function Missions({ progress }) {
   return (
-    <section className="mt-5 border border-line bg-panel rounded-sm p-4">
-      <div className="flex flex-wrap justify-between items-center gap-1 mb-3">
+    <section className="border border-line bg-panel rounded-sm p-4">
+      <div className="flex flex-wrap justify-between items-center gap-1 mb-3 max-lg:pr-8">
         <h2 className="text-sm font-black uppercase tracking-wide">Weekly missions</h2>
         <span className="text-xs text-muted">Auto-awarded · Resets Monday ({progress.zone})</span>
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4">
         {progress.weekly.map(({ id, name, count, goal, paid, gems }) => (
           <div key={id}>
             <div className="flex justify-between gap-1 text-xs font-bold">
@@ -48,9 +50,12 @@ function Missions({ progress }) {
 }
 
 const QuestSection = ({
+  player,
+  claimBoss,
   habits,
   progress,
   showWeekly,
+  focusMode,
   saveSchedule,
   newHabitName,
   setNewHabitName,
@@ -59,6 +64,8 @@ const QuestSection = ({
   deleteHabit,
   onReorderHabits,
 }) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
   const [draggedHabit, setDraggedHabit] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -126,214 +133,254 @@ const QuestSection = ({
   const due = habits.filter(isDue);
   const activeCount = due.filter(h => !h.is_completed).length;
 
+  const missions = showWeekly && progress?.weekly;
+  const hasExtras = !focusMode && (player.boss || missions);
+  const sidebar = hasExtras && !collapsed;
+
   return (
-    <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 pb-12">
-      {progress && showWeekly && <Missions progress={progress} />}
-      {/* Top Bar: Search + Filter */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 mt-8 mb-4">
-        <div className="relative flex-1">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search quests..."
-            className="w-full px-4 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted hover:text-copy"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-
-        <div
-          className="flex flex-wrap border rounded-sm p-1 shrink-0 bg-sunken border-line"
-        >
-          {["today", "active", "completed", "all"].map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setStatusFilter(f)}
-              className={`flex-1 whitespace-nowrap px-2 sm:px-3 py-1.5 text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
-                statusFilter === f ? "bg-action text-white" : "text-muted hover:text-copy"
-              }`}
-            >
-              {f === "all" ? "All quests" : f}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Board Column */}
-      <div className="border rounded-sm bg-board border-line">
-        {/* Column Header */}
-        <div
-          className="flex flex-wrap items-center gap-2 px-4 py-3 border-b bg-sunken border-line"
-        >
-          <h2
-            className="text-sm font-black uppercase tracking-wide text-copy"
-          >
-            {statusFilter === "all" ? "All" : progress ? labels[progress.weekday - 1] : "Daily"} Quests
-          </h2>
-          <span
-            className="text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center bg-action"
-          >
-            {activeCount}
-          </span>
-          <span className="sm:ml-auto text-xs font-bold text-brand">
-            {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
-              due.length ? `Perfect Day · ${due.length - activeCount}/${due.length} · +10 gems` : "Rest day"}
-          </span>
-        </div>
-
-        {/* Add Quest Row */}
-        <form
-          onSubmit={event => {
-            addHabit(event, days);
-            if (!newHabitName.trim()) return;
-            setStatusFilter(isDue({ weekdays: days }) ? "today" : "all");
-            setSearchQuery("");
-            setDays(everyDay);
-          }}
-          className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
-        >
-          <input
-            type="text"
-            value={newHabitName}
-            onChange={(e) => setNewHabitName(e.target.value)}
-            placeholder="New quest..."
-            maxLength={255}
-            className="flex-1 min-w-0 px-3 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
-          />
-          <button
-            type="submit"
-            className="px-4 py-2 text-sm font-black text-white transition-all rounded-sm shrink-0 cursor-pointer bg-action hover:bg-action-hover active:scale-95"
-          >
-            Add Quest
-          </button>
-          <div className="col-span-full w-full max-w-md">
-            <p className="text-xs font-semibold text-muted mb-1">Repeat · {describe(days)}</p>
-            <Weekdays days={days} onChange={setDays} />
-          </div>
-        </form>
-
-        {/* Habits List */}
-        <div className="p-4 space-y-3">
-          {filteredHabits.length === 0 ? (
-            <div
-              className="p-6 text-center border border-dashed rounded-sm text-sm border-edge text-muted"
-            >
-              {habits.length === 0
-                ? "No quests yet. Add one to get started!"
-                : !due.length && statusFilter === "today" && !searchQuery
-                  ? "No quests today. Open All quests to edit your schedule."
-                  : "No quests match your search or filter."}
-            </div>
-          ) : (
-            filteredHabits.map((habit, index) => {
-              // Menentukan state background dan border item
-              let itemClasses;
-              if (draggedHabit?.id === habit.id) {
-                itemClasses = `opacity-50 bg-sunken border-line`;
-              } else if (dragOverIndex === index) {
-                itemClasses = `bg-tint border-l-highlight border-line`;
-              } else if (habit.is_completed) {
-                itemClasses = `bg-board border-l-edge border-line`;
-              } else {
-                itemClasses = `bg-panel border-l-highlight border-line`;
-              }
-
-              return (
-                <div
-                  key={habit.id}
-                  draggable={editing?.id !== habit.id}
-                  onDragStart={(e) => handleDragStart(e, habit)}
-                  onDragOver={(e) => handleDragOver(e, index)}
-                  onDragLeave={handleDragLeave}
-                  onDrop={(e) => handleDrop(e, habit)}
-                  onDragEnd={handleDragEnd}
-                  className={`p-3 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
+    <div className={`w-full mx-auto px-3 sm:px-5 pt-5 pb-12 ${sidebar ? "max-w-6xl" : "max-w-5xl"}`}>
+      <div className={`grid gap-5 items-start ${sidebar ? "lg:grid-cols-[minmax(0,2.1fr)_minmax(18rem,1fr)]" : ""}`}>
+        <section className="min-w-0" aria-label="Quest board">
+          {/* Top Bar: Search + Filter */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search quests..."
+                className="w-full px-4 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted hover:text-copy"
                 >
-                  <div className="text-left flex-1 min-w-0">
-                    <h3
-                      className={`text-base font-semibold truncate ${
-                        habit.is_completed
-                          ? `text-muted line-through`
-                          : "text-copy"
-                      }`}
-                    >
-                      {habit.name}
-                    </h3>
-                    <p
-                      className="text-xs font-bold mt-2 flex items-center gap-1 text-muted"
-                    >
-                      <span className="relative group inline-flex">
-                        <StreakIcon className="w-3.5 h-3.5 cursor-help" />
-                        <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 whitespace-nowrap rounded-md bg-gray-900 px-2 py-1 text-[10px] font-semibold text-white opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                          Streak Counter
-                        </span>
-                      </span>
-                      {habit.streak}
-                    </p>
-                    <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
-                      disabled={saving || String(habit.id).startsWith("temp_")}
-                      aria-label={`Edit schedule for ${habit.name}`}
-                      onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay })}>
-                      {describe(habit.weekdays ?? everyDay)}
-                    </button>
-                  </div>
+                  ✕
+                </button>
+              )}
+            </div>
 
-                  <div className="flex gap-2 items-center ml-4 shrink-0">
-                    {!isDue(habit) ? (
-                      <span className="text-xs font-semibold text-muted">Rest day</span>
-                    ) : !habit.is_completed ? (
-                      <button
-                        type="button"
-                        onClick={() => completeHabit(habit.id)}
-                        className="px-4 py-2 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
-                      >
-                        Complete
-                      </button>
-                    ) : (
-                      <span
-                        className="px-4 py-2 text-xs font-black border rounded-sm bg-tint border-highlight/50 text-brand"
-                      >
-                        Cleared!
-                      </span>
-                    )}
+            <div
+              className="flex flex-wrap border rounded-sm p-1 shrink-0 bg-sunken border-line"
+            >
+              {["today", "active", "completed", "all"].map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setStatusFilter(f)}
+                  className={`flex-1 whitespace-nowrap px-2 sm:px-3 py-1.5 text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
+                    statusFilter === f ? "bg-action text-white" : "text-muted hover:text-copy"
+                  }`}
+                >
+                  {f === "all" ? "All quests" : f}
+                </button>
+              ))}
+            </div>
+          </div>
 
-                    <button
-                      type="button"
-                      onClick={() => deleteHabit(habit.id)}
-                      className="p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
-                      title="Delete Quest"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  {editing?.id === habit.id && (
-                    <div className="w-full mt-4 border-t border-line pt-3">
-                      <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
-                      <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
-                        <button disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
-                        <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
-                          onClick={async () => {
-                            setSaving(true);
-                            if (await saveSchedule(habit.id, editing.days)) setEditing(null);
-                            setSaving(false);
-                          }}>Save schedule</button>
-                      </div>
-                    </div>
-                  )}
+          {/* Board Column */}
+          <div className="border rounded-sm bg-board border-line">
+            {/* Column Header */}
+            <div
+              className="flex flex-wrap items-center gap-2 px-4 py-3 border-b bg-sunken border-line"
+            >
+              <h2
+                className="text-sm font-black uppercase tracking-wide text-copy"
+              >
+                {statusFilter === "all" ? "All" : progress ? labels[progress.weekday - 1] : "Daily"} Quests
+              </h2>
+              <span
+                className="text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center bg-action"
+              >
+                {activeCount}
+              </span>
+              <span className="sm:ml-auto text-xs font-bold text-brand">
+                {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
+                  due.length ? `Perfect Day · ${due.length - activeCount}/${due.length} · +10 gems` : "Rest day"}
+              </span>
+              {hasExtras && (
+                <button type="button" aria-expanded={sidebar}
+                  className="hidden lg:inline-flex border-l border-edge pl-3 ml-1 cursor-pointer text-xs font-bold text-muted hover:text-brand"
+                  onClick={() => setCollapsed(value => !value)}>
+                  {sidebar ? "Hide adventure ›" : "‹ Show adventure"}
+                </button>
+              )}
+            </div>
+
+            {due.length > 0 && (
+              <progress aria-label="Today's completed quests" value={due.length - activeCount} max={due.length}
+                className="block h-1.5 w-full accent-[var(--action)]" />
+            )}
+
+            {/* Add Quest Row */}
+            <form
+              onSubmit={event => {
+                addHabit(event, days);
+                if (!newHabitName.trim()) return;
+                setStatusFilter(isDue({ weekdays: days }) ? "today" : "all");
+                setSearchQuery("");
+                setDays(everyDay);
+              }}
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
+            >
+              <input
+                type="text"
+                value={newHabitName}
+                onChange={(e) => setNewHabitName(e.target.value)}
+                placeholder="New quest..."
+                maxLength={255}
+                className="flex-1 min-w-0 px-3 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-black text-white transition-all rounded-sm shrink-0 cursor-pointer bg-action hover:bg-action-hover active:scale-95"
+              >
+                Add Quest
+              </button>
+              <details className="col-span-full w-full max-w-md">
+                <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)}</summary>
+                <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>
+              </details>
+            </form>
+
+            {/* Habits List */}
+            <div className="p-2 sm:p-4 space-y-3">
+              {filteredHabits.length === 0 ? (
+                <div
+                  className="p-6 text-center border border-dashed rounded-sm text-sm border-edge text-muted"
+                >
+                  {habits.length === 0
+                    ? "No quests yet. Add one to get started!"
+                    : !due.length && statusFilter === "today" && !searchQuery
+                      ? "No quests today. Open All quests to edit your schedule."
+                      : "No quests match your search or filter."}
                 </div>
-              );
-            })
-          )}
-        </div>
+              ) : (
+                filteredHabits.map((habit, index) => {
+                  // Menentukan state background dan border item
+                  let itemClasses;
+                  if (draggedHabit?.id === habit.id) {
+                    itemClasses = `opacity-50 bg-sunken border-line`;
+                  } else if (dragOverIndex === index) {
+                    itemClasses = `bg-tint border-l-highlight border-line`;
+                  } else if (habit.is_completed) {
+                    itemClasses = `bg-board border-l-edge border-line`;
+                  } else {
+                    itemClasses = `bg-panel border-l-highlight border-line`;
+                  }
+
+                  return (
+                    <div
+                      key={habit.id}
+                      draggable={editing?.id !== habit.id}
+                      onDragStart={(e) => handleDragStart(e, habit)}
+                      onDragOver={(e) => handleDragOver(e, index)}
+                      onDragLeave={handleDragLeave}
+                      onDrop={(e) => handleDrop(e, habit)}
+                      onDragEnd={handleDragEnd}
+                      className={`p-3 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
+                    >
+                      <div className="text-left flex-1 min-w-0">
+                        <h3
+                          className={`text-base font-semibold truncate ${
+                            habit.is_completed
+                              ? `text-muted line-through`
+                              : "text-copy"
+                          }`}
+                        >
+                          {habit.name}
+                        </h3>
+                        <p
+                          className="text-xs font-bold mt-2 flex items-center gap-1 text-muted"
+                        >
+                          <span className="relative group inline-flex">
+                            <StreakIcon className="w-3.5 h-3.5 cursor-help" />
+                            <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 whitespace-nowrap rounded-md bg-gray-900 px-2 py-1 text-[10px] font-semibold text-white opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                              Streak Counter
+                            </span>
+                          </span>
+                          {habit.streak}
+                        </p>
+                        <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
+                          disabled={saving || String(habit.id).startsWith("temp_")}
+                          aria-label={`Edit schedule for ${habit.name}`}
+                          onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay })}>
+                          {describe(habit.weekdays ?? everyDay)}
+                        </button>
+                      </div>
+
+                      <div className="flex gap-1 sm:gap-2 items-center ml-1 sm:ml-4 shrink-0">
+                        {!isDue(habit) ? (
+                          <span className="text-xs font-semibold text-muted">Rest day</span>
+                        ) : !habit.is_completed ? (
+                          <button
+                            type="button"
+                            onClick={() => completeHabit(habit.id)}
+                            className="px-2 sm:px-4 py-2 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
+                          >
+                            Complete
+                          </button>
+                        ) : (
+                          <span
+                            className="px-2 sm:px-4 py-2 text-xs font-black border rounded-sm bg-tint border-highlight/50 text-brand"
+                          >
+                            Cleared!
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => deleteHabit(habit.id)}
+                          className="p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
+                          title="Delete Quest"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      {editing?.id === habit.id && (
+                        <div className="w-full mt-4 border-t border-line pt-3">
+                          <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
+                          <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
+                            <button disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                            <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
+                              onClick={async () => {
+                                setSaving(true);
+                                if (await saveSchedule(habit.id, editing.days)) setEditing(null);
+                                setSaving(false);
+                              }}>Save schedule</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </section>
+        {hasExtras && (
+          <aside id="adventure" aria-label="Adventure"
+            className={`grid gap-3 lg:grid-cols-1 lg:gap-4 ${collapsed ? "lg:hidden" : ""} ${missions && player.boss ? "grid-cols-2" : ""}`}>
+            {player.boss && <WeeklyBoss key={player.boss.week} player={player} onClaim={claimBoss} />}
+            {missions && <>
+              <div className="hidden lg:block"><Missions progress={progress} /></div>
+              <button className="lg:hidden rounded-sm border border-line bg-panel p-3 text-left cursor-pointer"
+                aria-haspopup="dialog" onClick={() => setMissionsOpen(true)}>
+                <span className="block text-xs font-black uppercase tracking-wide text-muted">Weekly missions</span>
+                <span className="block mt-1 text-sm font-bold text-brand">
+                  {missions.filter(m => m.paid).length}/{missions.length} earned ↗
+                </span>
+              </button>
+              {missionsOpen && (
+                <QuestDialog title="Weekly missions" onClose={() => setMissionsOpen(false)}>
+                  <Missions progress={progress} />
+                </QuestDialog>
+              )}
+            </>}
+          </aside>
+        )}
       </div>
     </div>
   );

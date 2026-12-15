@@ -123,6 +123,9 @@ async function verify() {
     await assert.rejects(db.query("SELECT * FROM public.record_achievements(2)"),/permission denied/);
     await db.exec("RESET ROLE");
   }
+  const bossMigration=fs.readFileSync("server/migrations/20261215_boss.sql","utf8");
+  await db.exec(bossMigration);
+  await db.exec(bossMigration);
   const profileMigration = fs.readFileSync("server/migrations/20261215_profile_customization.sql","utf8");
   await db.exec(profileMigration);
   await db.exec(profileMigration);
@@ -241,6 +244,41 @@ async function verify() {
   assert.equal(reset.habits.find(h=>h.id===1).streak,4);
   assert.equal(reset.habits.find(h=>h.id===2).streak,0);
   console.log("PASS schedule ownership, rest days, one-time bonuses, shared shields and streak reset");
+  await db.exec(`DELETE FROM weekly_boss WHERE user_id=2;
+    UPDATE users SET equipped_theme='ssr_matrix', equipped_border='r_blue', equipped_font='sr_gold' WHERE id=2;
+    UPDATE habits SET weekdays=ARRAY[${today}],completed_at=CURRENT_DATE-7,streak=6 WHERE user_id=2;
+    DELETE FROM daily_activity WHERE user_id='2';
+    DELETE FROM quest_bonuses WHERE user_id=2`);
+  const preview=(await dash()).boss;
+  const scheduled=(await db.query("SELECT count(*)::int AS n FROM habits WHERE user_id=2")).rows[0].n;
+  assert.equal(preview.hp,Math.ceil((10*scheduled+25)*0.7));
+  const claimUrl="/api/boss/"+preview.week+"/claim";
+  await api(claimUrl,409,{});
+  await api("/api/shop/use-ticket",400,{});
+  await db.query("INSERT INTO weekly_boss VALUES(2,$1,1000,0,false)",[preview.week]);
+  const hit=(await api("/api/habits/2/complete",200,{damage:9000})).user.boss;
+  assert.equal(hit.damage,hit.strike.critical ? 70.2 : 35.1);
+  assert.equal(hit.hp,1000);
+  assert.equal((await dash()).boss.damage,hit.damage);
+  await db.exec(`UPDATE weekly_boss SET damage=999 WHERE user_id=2;
+    INSERT INTO weekly_boss SELECT 2,date_trunc('week',CURRENT_DATE)::date - n*7,3000,3000,true
+    FROM generate_series(1,3) n`);
+  const win=(await api("/api/habits/"+extra.id+"/complete",200,{})).user;
+  assert.equal(win.boss.damage,1000);
+  assert.equal(win.bossRun,4);
+  assert.equal(win.bossDamage,10000);
+  for(const id of ["bossRun_4","bossDamage_10000"]) assert.ok(win.newAchievements.some(a=>a.id===id));
+  await api("/api/boss/2000-01-03/claim",409,{});
+  const reward=await api(claimUrl,200,{});
+  assert.equal(reward.gems,win.gems+150);
+  assert.equal(reward.shards,win.shards+50);
+  assert.equal(reward.boss_tickets,1);
+  await api(claimUrl,409,{});
+  const redeemed=(await api("/api/shop/use-ticket",200,{})).user;
+  assert.equal(redeemed.boss_tickets,0);
+  assert.ok(redeemed.shards>=reward.shards);
+  await api("/api/shop/use-ticket",400,{});
+  console.log("PASS boss damage, streak, badges, claim once, free ticket");
   const {deliver, validSubscription, validPreferences}=require("../push");
   const prefs={daily:true,streak:false,weekly:true};
   assert.ok(validPreferences(prefs));
@@ -260,6 +298,25 @@ async function verify() {
   await run(20);
   await run(12);
   assert.deepEqual(sent,["daily","weekly"]);
+  await db.exec(`DELETE FROM weekly_boss WHERE user_id=2;
+    UPDATE quest_push SET preferences='{"boss":true}'`);
+  await run(9);
+  await run(9);
+  const sunday=hour=>deliver({query:(sql,args)=>db.query(sql.replaceAll("CURRENT_DATE","DATE '2026-12-20'")
+    .replace("EXTRACT(HOUR FROM CURRENT_TIMESTAMP)",String(hour)),args)},
+    async (_,payload)=>sent.push(JSON.parse(payload).kind));
+  await sunday(0);
+  await db.exec("INSERT INTO weekly_boss VALUES(2,'2026-12-14',100,100,false)");
+  await sunday(10);
+  await sunday(11);
+  await sunday(18);
+  assert.deepEqual(sent.splice(2),["arrival","expiry","victory","unclaimed"]);
+  const {weeklyBoss}=require("../boss");
+  const next=await weeklyBoss({query:(sql,args)=>db.query(sql.replaceAll("CURRENT_DATE","DATE '2026-12-21'"),args)},{id:2});
+  assert.equal(next.name,"Infernal Knight");
+  assert.equal(next.damage,0);
+  assert.equal(next.week,"2026-12-21");
+  assert.equal(next.hp,preview.hp);
   await db.exec(`UPDATE quest_push SET preferences='{"streak":true}';
     UPDATE habits SET completed_at='2026-12-14' WHERE user_id=2`);
   await run(20);

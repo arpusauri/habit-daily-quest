@@ -1,0 +1,27 @@
+.boss-card {
+  background: radial-gradient(ellipse at 10% 0%, color-mix(in srgb, var(--shade) 65%, transparent), transparent 75%), #11152a;
+}
+.boss-stage {
+  display: grid;
+  place-items: center;
+  height: 9rem;
+  background:
+    radial-gradient(ellipse 27% 5% at 50% 93%, var(--shade), transparent),
+    radial-gradient(circle, var(--aura) 1px, transparent 1.5px) 0 0 / 59px 43px,
+    radial-gradient(circle, white 0.5px, transparent 1px) 12px 7px / 33px 51px,
+    radial-gradient(ellipse closest-side, var(--shade), transparent);
+}
+.boss-stage > div { width: 6rem; filter: drop-shadow(0 6px 0 #0004); }
+.boss-fallen { transform: rotate(-12deg) translateY(10px); opacity: .65; }
+@media (prefers-reduced-motion: no-preference) {
+  .boss-alive { animation: boss-hover 2.8s ease-in-out infinite alternate; }
+  .boss-fallen { animation: boss-defeat .65s ease-out; }
+}
+@keyframes boss-hover {
+  from { transform: translateY(-6px); }
+  to { transform: translateY(5px); }
+}
+@keyframes boss-defeat {
+  0% { transform: none; filter: brightness(2); opacity: 1; }
+  45% { transform: translateY(-12px) rotate(6deg); }
+}

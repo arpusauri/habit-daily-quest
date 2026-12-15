@@ -7,6 +7,13 @@ const messages = {
   weekly: ["New weekly missions", "Your weekly goals have reset. See the new rewards."],
 };
 
+const bossMessages = {
+  arrival: ["New weekly boss", "Complete quests to damage this week’s boss."],
+  victory: ["Boss defeated", "Claim your gems, shards and ticket on the quest board."],
+  unclaimed: ["Unclaimed boss rewards", "Collect your rewards before Monday’s reset."],
+  expiry: ["24 hours left", "Finish this week’s boss before Monday’s reset."],
+};
+
 function validSubscription(subscription) {
   try {
     const { endpoint, keys } = subscription;
@@ -23,7 +30,8 @@ function validSubscription(subscription) {
 }
 
 function validPreferences(prefs) {
-  return Object.keys(messages).every(key => typeof prefs?.[key] === "boolean");
+  return Object.keys(messages).every(key => typeof prefs?.[key] === "boolean") &&
+    (prefs.boss === undefined || typeof prefs.boss === "boolean");
 }
 
 // Use the same calendar as the quest reset. Claim each delivery before sending
@@ -51,9 +59,30 @@ async function deliver(pool, send = webPush.sendNotification.bind(webPush)) {
         )))
       ))
     RETURNING p.endpoint, p.keys, p.user_id, kind, day`);
+  const bosses = await pool.query(`
+    WITH clock AS (
+      SELECT date_trunc('week',CURRENT_DATE)::date AS monday_date,
+        EXTRACT(ISODOW FROM CURRENT_DATE) AS weekday, EXTRACT(HOUR FROM CURRENT_TIMESTAMP) AS hr
+    ), pending AS (
+      SELECT p.endpoint, p.user_id, monday_date::text AS stamp, CASE
+        WHEN hp=damage AND p.last_sent->>'victory' IS DISTINCT FROM monday_date::text THEN 'victory'
+        WHEN hp=damage AND weekday=7 AND hr=18 THEN 'unclaimed'
+        WHEN hp=damage THEN NULL
+        WHEN weekday=1 AND hr=9 THEN 'arrival'
+        WHEN weekday=7 AND hr=0 THEN 'expiry'
+      END AS kind
+      FROM quest_push p CROSS JOIN clock
+      LEFT JOIN weekly_boss b ON b.user_id=p.user_id AND b.monday=monday_date
+      WHERE p.preferences->'boss'='true'::jsonb AND b.claimed IS NOT TRUE
+    )
+    UPDATE quest_push p SET last_sent=p.last_sent || jsonb_build_object(kind,stamp)
+    FROM pending q WHERE p.endpoint=q.endpoint AND p.user_id=q.user_id AND kind IS NOT NULL
+      AND p.preferences->'boss'='true'::jsonb AND p.last_sent->>kind IS DISTINCT FROM stamp
+    RETURNING p.endpoint,p.keys,p.user_id,kind,stamp AS day`);
+  rows.push(...bosses.rows);
   for (let i = 0; i < rows.length; i += 10) {
     await Promise.all(rows.slice(i, i + 10).map(async ({ endpoint, keys, user_id, kind, day }) => {
-      const [title, body] = messages[kind];
+      const [title, body] = messages[kind] ?? bossMessages[kind];
       try {
         await send({ endpoint, keys }, JSON.stringify({ title, body, kind }), { TTL: 3600, timeout: 8000 });
       } catch (error) {

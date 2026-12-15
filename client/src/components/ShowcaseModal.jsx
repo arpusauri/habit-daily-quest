@@ -7,6 +7,9 @@ import { getAchievements } from "./achievements";
 const icons = {
   edit: "M15 5l4 4M4 20l4-1L21 6l-3-3L5 16z",
   totalQuestsCompleted: "M4 4h16v16H4z M8 12l3 3 5-6",
+  bossWins: "M3 6l5 4 4-7 4 7 5-4-2 12H5z M6 21h12",
+  bossRun: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16m-12 5 3 2 5-5",
+  bossDamage: "M14 2 4 14h7l-1 8 10-13h-7z",
   activeDays: "M3 5h18v16H3z M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2",
   totalPulls: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
   cosmeticsCount: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10",

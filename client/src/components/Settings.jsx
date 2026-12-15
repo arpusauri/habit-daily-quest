@@ -17,6 +17,7 @@ function Toggle({ label, detail, checked, disabled, onChange }) {
 }
 
 const categories = [
+  ["boss", "Weekly boss", "New bosses, victories, unclaimed rewards and 24-hour reminders"],
   ["daily", "Daily quests", "09:00 · When you have unfinished quests"],
   ["streak", "Streak reminder", "20:00 · When a streak quest is still open"],
   ["weekly", "Weekly missions", "Monday at 12:00 · A fresh set of goals"],
@@ -29,7 +30,7 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [prefs, setPrefs] = useState(() => JSON.parse(localStorage.getItem(storageKey)) ??
-    { daily: true, streak: true, weekly: true });
+    { daily: true, streak: true, weekly: true, boss: true });
 
   useEffect(() => {
     if (!supported) return;
@@ -44,7 +45,7 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
       if (!response.ok) throw new Error();
       const { publicKey, preferences } = await response.json();
       if (ignore) return;
-      if (preferences) setPrefs(preferences);
+      if (preferences) setPrefs({ boss: false, ...preferences });
       setStatus({ publicKey, subscription, enabled: Boolean(preferences) });
     }
     load().catch(() => { if (!ignore) setError("Could not load push settings. Reopen Settings to retry."); });
@@ -100,7 +101,7 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
       <div className="flex justify-between mt-5 pt-4 border-t border-line text-xs font-bold">
         <span className="text-muted uppercase tracking-wide">Reminders</span>
         <button className="text-brand cursor-pointer disabled:opacity-50" disabled={!enabled || busy || blocked || !status?.publicKey}
-          onClick={() => save(true, { daily: true, streak: true, weekly: true })}>Enable all</button>
+          onClick={() => save(true, { daily: true, streak: true, weekly: true, boss: true })}>Enable all</button>
       </div>
       {categories.map(([key, label, detail]) => (
         <Toggle key={key} label={label} detail={detail} checked={enabled && prefs[key]}
@@ -108,7 +109,7 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
           onChange={value => {
             const next = { ...prefs, [key]: value };
             if (Object.values(next).some(Boolean)) save(true, next);
-            else save(false, { daily: true, streak: true, weekly: true });
+            else save(false, { daily: true, streak: true, weekly: true, boss: true });
           }} />
       ))}
     </div>
@@ -141,7 +142,9 @@ export default function Settings({ general, changeGeneral, onClose, ...props }) 
       <div hidden={tab !== "General"}>
         <Toggle label="Sound effects" detail="Quest completions, level ups and gacha."
           checked={general.sound} onChange={sound => changeGeneral({ ...general, sound })} />
-        <Toggle label="Weekly missions" detail="Show weekly progress on the quest board."
+        <Toggle label="Focus Mode" detail="Hide the boss and weekly missions. Your quests still count toward both."
+          checked={!!general.focusMode} onChange={focusMode => changeGeneral({ ...general, focusMode })} />
+        <Toggle label="Weekly missions" detail="Show weekly progress on the quest board." disabled={general.focusMode}
           checked={general.weekly} onChange={weekly => changeGeneral({ ...general, weekly })} />
         <p className="text-xs text-muted mt-3">Saved on this device for your account.</p>
       </div>

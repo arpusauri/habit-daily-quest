@@ -591,6 +591,23 @@ async function refreshQuestDay(client, userId) {
   return updated.rows[0];
 }
 
+const { weeklyBoss, unlockBossBadges, claimBoss } = require("./boss");
+const damageRates = { R: 2, SR: 5, SSR: 10 };
+const itemBonuses = {
+  ...Object.fromEntries(COSMETIC_POOL.map(item => [item.id, damageRates[item.rarity]])),
+  gold: 5, mono: 10, flare: 10, prism: 10,
+};
+function equipmentBonus(user) {
+  return Math.min(30, [user.equipped_border, user.equipped_font, user.equipped_theme]
+    .reduce((sum, item) => sum + (itemBonuses[item] ?? 0), 0));
+}
+
+app.post("/api/boss/:week/claim", authenticateUser, async (req, res) => {
+  const player = await claimBoss(pool, req.userId, req.params.week);
+  if (!player) return res.status(409).json({ error: "Reward unavailable. Refresh the quest board." });
+  res.json(player);
+});
+
 async function recordAchievements(client, userId) {
   const result = await client.query("SELECT * FROM public.record_achievements($1)", [userId]);
   return result.rows;
@@ -684,6 +701,9 @@ async function refreshDashboardPlayer(userId) {
       );
       player.achievements = earned.rows;
       player.questProgress = await progress(client, userId);
+      player.boss = await weeklyBoss(client, player);
+      player.itemBonuses = itemBonuses;
+      Object.assign(player, (await client.query("SELECT * FROM boss_stats($1)", [userId])).rows[0]);
     }
     const reset = await client.query(
       "SELECT (CURRENT_DATE + 1)::timestamptz AS next_reset_at",
@@ -828,15 +848,19 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
       earnedGems = 15;
     }
 
-    await client.query(
+    const completed = await client.query(
       `UPDATE habits
        SET is_completed = true, completed_at = CURRENT_TIMESTAMP,
            streak = COALESCE(streak, 0) + 1
-       WHERE id = $1 AND user_id = $2`,
+       WHERE id = $1 AND user_id = $2 RETURNING streak`,
       [habitId, userId],
     );
 
     const questProgress = await progress(client, userId, true);
+    const boss = await weeklyBoss(client, user, equipmentBonus(user), {
+      streak: completed.rows[0].streak, bonuses: questProgress.bonuses,
+    });
+    const stats = (await client.query("SELECT * FROM boss_stats($1)", [userId])).rows[0];
     gems += earnedGems + questProgress.bonuses.reduce((sum, bonus) => sum + bonus.gems, 0);
     exp += earnedExp;
 
@@ -865,11 +889,13 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     );
 
     const newAchievements = await recordAchievements(client, userId);
+    if (boss.strike) newAchievements.push(...await unlockBossBadges(client, userId, stats));
     await client.query("COMMIT");
 
     res.json({
       user: {
         ...sanitizeUser(updatedUser.rows[0]),
+        boss, ...stats, itemBonuses,
         questProgress,
         newAchievements,
         inventory: inventoryResult.rows.map((row) => row.item_id),
@@ -998,7 +1024,7 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
   try {
     // Each parameter uses the type of the column it is compared with.
     const result = await pool.query(
-      `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme,
+      `SELECT u.id, u.username, u.level, u.created_at, u.equipped_theme, stats.*,
               u.equipped_border, u.equipped_font, u.equipped_badge,
               u.badge_two, u.badge_three, u.profile,
               ARRAY(SELECT a.achievement_id FROM public.player_achievements a
@@ -1008,6 +1034,7 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
               (SELECT COUNT(DISTINCT item_id) FROM inventory WHERE user_id = $2) AS "cosmeticsCount",
               (SELECT COUNT(*) FROM gacha_history WHERE user_id = $3) AS "totalPulls"
        FROM users u
+       CROSS JOIN LATERAL boss_stats(u.id) stats
        CROSS JOIN (
          SELECT COALESCE(SUM(completed_count), 0) AS total_quests_completed,
                 COUNT(*) FILTER (WHERE completed_count > 0) AS active_days
@@ -1049,9 +1076,10 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
       "UPDATE habits SET weekdays = $1 WHERE user_id = $2 AND id = $3 RETURNING *",
       [days, req.userId, req.params.id],
     );
+    const boss = await weeklyBoss(client, { id: req.userId });
     await client.query("COMMIT");
     if (!result.rows.length) return res.status(404).json({ error: "Quest not found." });
-    res.json({ habit: result.rows[0] });
+    res.json({ habit: result.rows[0], boss });
   } catch (error) {
     await client.query("ROLLBACK");
     console.error(error.message);
@@ -1093,7 +1121,7 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
       [userId],
     );
 
-    res.json({ habits: updatedHabits.rows });
+    res.json({ habits: updatedHabits.rows, boss: await weeklyBoss(pool, { id: req.userId }) });
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ error: "Server error creating habit" });
@@ -1161,7 +1189,7 @@ app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
       [userId],
     );
 
-    res.json({ habits: updatedHabits.rows });
+    res.json({ habits: updatedHabits.rows, boss: await weeklyBoss(pool, { id: req.userId }) });
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ error: "Server error deleting habit" });
@@ -1469,7 +1497,7 @@ const TICKET_PRICE = 60;
 
 // FIX [LOW]: DB Transaction untuk Buy Ticket
 app.post(
-  "/api/shop/buy-ticket",
+  ["/api/shop/buy-ticket", "/api/shop/use-ticket"],
   authenticateUser,
   gachaLimiter,
   async (req, res) => {
@@ -1478,19 +1506,15 @@ app.post(
       await client.query("BEGIN");
       const userId = req.userId;
 
-      const userCheck = await client.query(
-        "SELECT shards FROM users WHERE id = $1 FOR UPDATE",
-        [userId],
-      );
-      if (userCheck.rows[0].shards < 60) {
+      const free = /\/use-ticket\/?$/i.test(req.path);
+      const payment = await client.query(free
+        ? "UPDATE users SET boss_tickets=boss_tickets-1 WHERE id=$1 AND boss_tickets>0 RETURNING id"
+        : "UPDATE users SET shards=shards-$2 WHERE id=$1 AND shards >= $2 RETURNING id",
+        free ? [userId] : [userId, TICKET_PRICE]);
+      if (!payment.rows.length) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Not enough Shards!" });
+        return res.status(400).json({ error: free ? "No tickets left." : "Not enough Shards!" });
       }
-
-      await client.query(
-        "UPDATE users SET shards = shards - 60 WHERE id = $1",
-        [userId],
-      );
 
       const result = await performGachaPull(client, userId);
 

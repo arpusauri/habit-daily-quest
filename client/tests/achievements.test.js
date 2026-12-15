@@ -4,7 +4,7 @@ import { getAchievements } from "../src/components/achievements.js";
 
 test("a new player starts without earned achievements", () => {
   const badges = getAchievements({ level: 1 });
-  assert.equal(badges.length, 16);
+  assert.equal(badges.length, 20);
   assert.equal(new Set(badges.map(b => b.name)).size, badges.length);
   assert.ok(badges.every(b => !b.unlocked));
 });
@@ -19,7 +19,8 @@ test("each milestone unlocks at its threshold and caps displayed progress", () =
 });
 
 test("historical totals unlock all tiers on both personal and public cards", () => {
-  const player = { totalQuestsCompleted: 500, activeDays: 100, level: 25, totalPulls: 100, cosmeticsCount: 10 };
+  const player = { totalQuestsCompleted: 500, activeDays: 100, level: 25, totalPulls: 100, cosmeticsCount: 10,
+    bossWins: 10, bossRun: 4, bossDamage: 10000 };
   assert.ok(getAchievements(player).every(b => b.unlocked));
   assert.deepEqual(getAchievements(player), getAchievements({ ...player, inventory: ["ssr_matrix"] }));
 });

@@ -1,4 +1,7 @@
 const milestones = [
+  ["bossWins", "Defeat", "weekly boss", [[1, "First Blood"], [10, "Boss Hunter"]]],
+  ["bossRun", "Defeat bosses for", "consecutive week", [[4, "Unstoppable"]]],
+  ["bossDamage", "Deal", "", [[10000, "Heavy Hitter"]]],
   ["totalQuestsCompleted", "Complete", "quest", [
     [1, "First steps"], [25, "Quest regular"], [100, "Centurion"], [500, "Quest master"],
   ]],
@@ -24,10 +27,12 @@ export function getAchievements(player) {
       // Older APIs supply only totals. They cannot authorize badge or claim actions.
       const saved = player.achievementIds ?? player.achievements?.map(row => row.id);
       const value = player[stat] ?? 0;
-      const noun = unit ? ` ${unit}${goal === 1 ? "" : "s"}` : "";
+      const plural = goal === 1 ? "" : unit.endsWith("boss") ? "es" : "s";
+      const noun = unit ? ` ${unit}${plural}` : "";
       return {
         id, stat, name, goal, record,
-        description: `${verb} ${goal}${noun}`,
+        description: stat === "bossDamage" ? "Deal 10,000 boss damage" :
+          `${verb} ${goal}${noun}`,
         progress: Math.min(value, goal),
         unlocked: saved ? saved.includes(id) : value >= goal,
       };

@@ -36,6 +36,7 @@ const ShopSection = ({
   userData,
   onRedeemSuccess,
   onBuyTicket,
+  onUseTicket,
 }) => {
   const [activeTab, setActiveTab] = useState("cosmetics"); // 'cosmetics' | 'boosters'
 
@@ -306,6 +307,11 @@ const ShopSection = ({
             </div>
 
             {/* TAB: COSMETICS */}
+            {userData.boss_tickets > 0 && (
+              <button onClick={onUseTicket} className="mb-4 rounded-sm bg-action text-white font-bold px-4 py-2 cursor-pointer">
+                Use free gacha ticket · {userData.boss_tickets} left
+              </button>
+            )}
             {activeTab === "cosmetics" && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                 {loading ? (
