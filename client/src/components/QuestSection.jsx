@@ -199,7 +199,7 @@ const QuestSection = ({
             setSearchQuery("");
             setDays(everyDay);
           }}
-          className="flex flex-wrap gap-2 items-center p-3 border-b bg-panel border-line"
+          className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
         >
           <input
             type="text"
@@ -215,7 +215,7 @@ const QuestSection = ({
           >
             Add Quest
           </button>
-          <div className="w-full max-w-md">
+          <div className="col-span-full w-full max-w-md">
             <p className="text-xs font-semibold text-muted mb-1">Repeat · {describe(days)}</p>
             <Weekdays days={days} onChange={setDays} />
           </div>

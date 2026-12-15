@@ -892,7 +892,7 @@ function App() {
                           setMenuOpen(false);
                           setProfileView("achievements");
                         }}
-                        className="w-full cursor-pointer px-4 py-2.5 text-left text-sm font-bold text-brand hover:bg-tint"
+                        className="w-full text-left px-4 py-2.5 text-sm font-semibold text-muted hover:bg-highlight/20 transition-colors flex items-center gap-2 cursor-pointer"
                       >
                         Achievements
                       </button>
