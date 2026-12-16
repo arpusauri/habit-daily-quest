@@ -22,7 +22,7 @@ const PORT = process.env.PORT || 5000;
 // ==========================================
 const sanitizeUser = (user) => {
   if (!user) return user;
-  const { supabase_uid, ...safeUser } = user;
+  const { supabase_uid, starter_quests_pending, ...safeUser } = user;
   return safeUser;
 };
 
@@ -699,12 +699,54 @@ async function boardSnapshot(client, userId) {
   return { habits, questProgress, boss };
 }
 
+const starterQuests = [
+  { name: "Read for 10 minutes", category: "Study" },
+  { name: "Go for a run", category: "Fitness", weekdays: [6, 7] },
+  { name: "Write in my journal", category: "Personal", weeklyTarget: 3 },
+];
+
+function questTextError(name, description) {
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 255 || name.includes("\0")) {
+    return "Enter a quest name of 1 to 255 characters.";
+  }
+  if (typeof description !== "string" || description.length > 500 || description.includes("\0")) {
+    return "Descriptions must be at most 500 characters.";
+  }
+}
+
+function validReminder(time) {
+  return time === null || (typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time));
+}
+
+async function insertQuest(client, userId, { name, description = "", category, weekdays = allDays, weeklyTarget = null, reminderTime = null }) {
+  const { rows: [habit] } = await client.query(
+    `INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category,weekly_start,description,reminder_time,reminder_set_at)
+     VALUES ($1,$2,false,0,
+       (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM habits WHERE user_id=$1),
+       $3,$4,CASE WHEN $5::boolean THEN CURRENT_DATE END,$6,$7::time,
+       CASE WHEN $7::time IS NOT NULL THEN CURRENT_TIMESTAMP END) RETURNING *`,
+    [userId, name.trim(), weekdays, category, weeklyTarget !== null, description.trim(), reminderTime],
+  );
+  if (weeklyTarget !== null) await setTarget(client, habit.id, weeklyTarget, false);
+  await recordSchedule(client, habit);
+  return habit;
+}
+
 async function refreshDashboardPlayer(userId) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const player = await refreshQuestDay(client, userId);
     if (player) {
+      // refreshQuestDay holds the player lock through creation and the flag update.
+      if (player.starter_quests_pending) {
+        await client.query("UPDATE users SET starter_quests_pending=false WHERE id=$1", [userId]);
+        const existing = await client.query("SELECT 1 FROM habits WHERE user_id=$1 LIMIT 1", [userId]);
+        if (!existing.rows.length) {
+          for (const quest of starterQuests) await insertQuest(client, userId, quest);
+          player.starterQuestsAdded = true;
+        }
+      }
       const login = await client.query(
         `UPDATE users SET last_login = CURRENT_DATE
          WHERE id = $1 AND last_login IS DISTINCT FROM CURRENT_DATE
@@ -1140,7 +1182,7 @@ app.post("/api/habits/:id/archive", authenticateUser, async (req, res) => {
   try {
     await client.query("BEGIN");
     await refreshQuestDay(client, req.userId);
-    const { rows: [habit] } = await client.query(`UPDATE habits SET archived=$3,
+    const { rows: [habit] } = await client.query(`UPDATE habits SET archived=$3, edit_revision=edit_revision+1,
         resumed_on=CASE WHEN $3 THEN resumed_on ELSE CURRENT_DATE END,
         is_completed=coalesce(completed_at::date=CURRENT_DATE,false)
       WHERE user_id=$1 AND id=$2 AND archived<>$3 RETURNING *`,
@@ -1167,6 +1209,19 @@ app.post("/api/habits/:id/archive", authenticateUser, async (req, res) => {
 });
 
 app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
+  const { name, description, revision, reminderTime } = req.body ?? {};
+  const editingReminder = reminderTime !== undefined;
+  if (editingReminder && !validReminder(reminderTime)) {
+    return res.status(400).json({ error: "Choose a reminder time in HH:MM format." });
+  }
+  const editingText = name !== undefined || description !== undefined;
+  if (editingText) {
+    const error = questTextError(name, description);
+    if (error) return res.status(400).json({ error });
+  }
+  if ((editingText || editingReminder) && !Number.isInteger(revision)) {
+    return res.status(400).json({ error: "Missing quest revision." });
+  }
   const target = req.body?.weeklyTarget;
   const days = target != null ? allDays : req.body?.weekdays;
   const category = req.body?.category;
@@ -1182,7 +1237,7 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
     await refreshQuestDay(client, req.userId);
     const previous = req.body.previous;
     const { rows: [current] } = await client.query(
-      `SELECT weekdays, category, weekly_start,
+      `SELECT weekdays, category, weekly_start, edit_revision,
           (SELECT target FROM weekly_goal(h.id,CURRENT_DATE+7)) AS planned
        FROM habits h WHERE user_id=$1 AND id=$2 AND NOT archived`,
       [req.userId, req.params.id],
@@ -1191,17 +1246,25 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Quest not found." });
     }
-    if (!!current.weekly_start !== (target != null) || (previous !== undefined &&
+    const daysChanged = days.length !== current.weekdays.length ||
+      current.weekdays.some(day => !days.includes(day));
+    if (((editingText || editingReminder) && revision !== current.edit_revision) ||
+        !!current.weekly_start !== (target != null) || (previous !== undefined &&
         (previous?.category !== current.category || !validDays(previous.weekdays) ||
          (previous.weeklyTarget ?? null) !== current.planned ||
          previous.weekdays.length !== current.weekdays.length ||
          current.weekdays.some(day => !previous.weekdays.includes(day))))) {
       await client.query("ROLLBACK");
-      return res.status(409).json({ error: "Quest changed. Reopen the schedule before saving." });
+      return res.status(409).json({ error: "This quest changed. Close and reopen the editor to see the latest version." });
     }
     const result = await client.query(
-      "UPDATE habits SET weekdays=$1,category=coalesce($4,category) WHERE user_id=$2 AND id=$3 AND NOT archived RETURNING *",
-      [days, req.userId, req.params.id, category ?? null],
+      `UPDATE habits SET weekdays=$1, category=coalesce($4,category),
+         name=coalesce($5,name), description=coalesce($6,description), edit_revision=edit_revision+1,
+         reminder_time=CASE WHEN $7 THEN $8::time ELSE reminder_time END,
+         reminder_set_at=CASE WHEN $7 AND reminder_time IS DISTINCT FROM $8::time
+           THEN CURRENT_TIMESTAMP ELSE reminder_set_at END
+       WHERE user_id=$2 AND id=$3 AND NOT archived RETURNING *`,
+      [days, req.userId, req.params.id, category ?? null, name?.trim(), description?.trim(), editingReminder, reminderTime],
     );
     const habit = result.rows[0];
     if (!habit) {
@@ -1212,22 +1275,23 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(409).json({ error: "An identical quest is already active." });
     }
-    if (target != null) await setTarget(client, habit.id, target, true);
-    await recordSchedule(client, habit);
+    if (target != null && target !== current.planned) await setTarget(client, habit.id, target, true);
+    if (daysChanged) await recordSchedule(client, habit);
     const board = await boardSnapshot(client, req.userId);
     await client.query("COMMIT");
     res.json({ habit: board.habits.find(h => h.id === habit.id), ...board });
   } catch (error) {
     await client.query("ROLLBACK");
     console.error(error.message);
-    res.status(500).json({ error: "Could not save schedule." });
+    res.status(500).json({ error: "Could not save quest." });
   } finally {
     client.release();
   }
 });
 
 app.post("/api/habits", authenticateUser, async (req, res) => {
-  const { name, weeklyTarget = null, category = "General" } = req.body ?? {};
+  const { name, description = "", weeklyTarget = null, category = "General", reminderTime = null } = req.body ?? {};
+  if (!validReminder(reminderTime)) return res.status(400).json({ error: "Choose a reminder time in HH:MM format." });
   if (weeklyTarget !== null && !validTarget(weeklyTarget)) {
     return res.status(400).json({ error: "Choose a weekly goal of 1 to 7 days." });
   }
@@ -1236,34 +1300,15 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
   if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
   const userId = req.userId;
 
-  if (typeof name !== "string" || !name.trim()) {
-    return res.status(400).json({ error: "Habit name cannot be empty!" });
-  }
-
-  if (name.trim().length > 255) {
-    return res
-      .status(400)
-      .json({ error: "Nama habit maksimal 255 karakter!" });
-  }
+  const error = questTextError(name, description);
+  if (error) return res.status(400).json({ error });
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     await refreshQuestDay(client, userId);
     const existing = await matchingQuest(client, userId, name.trim(), category, weekdays, null, weeklyTarget !== null);
-    let habit = existing;
-    if (!habit) {
-      const inserted = await client.query(
-        `INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category,weekly_start)
-         VALUES ($1,$2,false,0,
-           (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM habits WHERE user_id=$1),
-           $3,$4,CASE WHEN $5::boolean THEN CURRENT_DATE END) RETURNING *`,
-        [userId, name.trim(), weekdays, category, weeklyTarget !== null],
-      );
-      habit = inserted.rows[0];
-      if (weeklyTarget !== null) await setTarget(client, habit.id, weeklyTarget, false);
-      await recordSchedule(client, habit);
-    }
+    const habit = existing ?? await insertQuest(client, userId, { name, description, weekdays, category, weeklyTarget, reminderTime });
     const board = await boardSnapshot(client, userId);
     await client.query("COMMIT");
     res.json({ habit: board.habits.find(h => h.id === habit.id), alreadyExists: !!existing, ...board });

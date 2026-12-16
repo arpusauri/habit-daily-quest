@@ -17,11 +17,13 @@ function Toggle({ label, detail, checked, disabled, onChange }) {
 }
 
 const categories = [
+  ["custom", "Custom quest reminders", "Use each quest’s time instead of the general daily and streak alerts. Quests at the same time share one alert."],
   ["boss", "Weekly boss", "New bosses, victories, unclaimed rewards and 24-hour reminders"],
   ["daily", "Daily quests", "09:00 · When you have unfinished quests"],
   ["streak", "Streak reminder", "20:00 · When a streak quest is still open"],
   ["weekly", "Weekly missions", "Monday at 12:00 · A fresh set of goals"],
 ];
+const defaults = { daily: true, streak: true, weekly: true, boss: true, custom: true, showNames: false };
 
 function Notifications({ authFetch, apiUrl, zone, storageKey }) {
   const supported = window.isSecureContext && "serviceWorker" in navigator &&
@@ -29,8 +31,9 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [prefs, setPrefs] = useState(() => JSON.parse(localStorage.getItem(storageKey)) ??
-    { daily: true, streak: true, weekly: true, boss: true });
+  const [prefs, setPrefs] = useState(() => ({
+    ...defaults, ...JSON.parse(localStorage.getItem(storageKey)), showNames: false,
+  }));
 
   useEffect(() => {
     if (!supported) return;
@@ -45,7 +48,7 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
       if (!response.ok) throw new Error();
       const { publicKey, preferences } = await response.json();
       if (ignore) return;
-      if (preferences) setPrefs({ boss: false, ...preferences });
+      if (preferences) setPrefs({ boss: false, custom: true, showNames: false, ...preferences });
       setStatus({ publicKey, subscription, enabled: Boolean(preferences) });
     }
     load().catch(() => { if (!ignore) setError("Could not load push settings. Reopen Settings to retry."); });
@@ -101,17 +104,22 @@ function Notifications({ authFetch, apiUrl, zone, storageKey }) {
       <div className="flex justify-between mt-5 pt-4 border-t border-line text-xs font-bold">
         <span className="text-muted uppercase tracking-wide">Reminders</span>
         <button className="text-brand cursor-pointer disabled:opacity-50" disabled={!enabled || busy || blocked || !status?.publicKey}
-          onClick={() => save(true, { daily: true, streak: true, weekly: true, boss: true })}>Enable all</button>
+          onClick={() => save(true, { ...defaults, showNames: prefs.showNames })}>Enable all</button>
       </div>
       {categories.map(([key, label, detail]) => (
         <Toggle key={key} label={label} detail={detail} checked={enabled && prefs[key]}
           disabled={!enabled || busy || blocked || !status?.publicKey}
           onChange={value => {
             const next = { ...prefs, [key]: value };
-            if (Object.values(next).some(Boolean)) save(true, next);
-            else save(false, { daily: true, streak: true, weekly: true, boss: true });
+            if (categories.some(([name]) => next[name])) save(true, next);
+            else save(false, defaults);
           }} />
       ))}
+      <div className="mt-3 pt-4 border-t border-line text-xs font-bold uppercase tracking-wide text-muted">Privacy</div>
+      <Toggle label="Show quest names" detail="Allow names on this device’s lock screen. Descriptions always stay private."
+        checked={enabled && prefs.showNames}
+        disabled={!enabled || busy || blocked || !status?.publicKey}
+        onChange={showNames => save(true, { ...prefs, showNames })} />
     </div>
   );
 }

@@ -81,10 +81,10 @@ export default function SocialSection({ apiUrl, authFetch, currentUserId, onSoci
     <div className="mx-auto w-full max-w-5xl p-3 sm:p-5 text-copy">
       <h2 className="sr-only">Social</h2>
       <p role="status" className="text-xs text-brand font-bold mb-3 empty:hidden">{message}</p>
+      <PartyPanel social onViewPlayer={onViewPlayer} apiUrl={apiUrl} authFetch={authFetch} currentUserId={currentUserId}
+        onSocialGems={onSocialGems} revision={revision} refreshTrigger={refreshTrigger} />
       <div className="grid gap-3 md:gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
         <div className="grid gap-3 min-w-0 grid-cols-1">
-          <PartyPanel apiUrl={apiUrl} authFetch={authFetch} currentUserId={currentUserId} onSocialGems={onSocialGems}
-            revision={revision} refreshTrigger={refreshTrigger} />
           <section className={panel}>
             <header className={heading}>
               <h3 className="text-sm font-black">Daily cheers</h3>

@@ -579,26 +579,40 @@ function App() {
       ? { ...current, ...data, boss: { ...current.boss, claimed: true } } : current);
   };
 
-  const saveSchedule = async (id, weekdays, category, previous, weeklyTarget) => {
-    try {
-      const data = await questRequest(`habits/${id}/schedule`, "PATCH", { weekdays, category, previous, weeklyTarget });
-      syncQuestBoard(data);
-      return true;
-    } catch (error) {
-      showWarning("Schedule", error.message || "Could not save schedule.");
-      return false;
-    }
+  const saveQuest = async (id, changes) => {
+    const data = await questRequest(`habits/${id}/schedule`, "PATCH", changes);
+    syncQuestBoard(data);
+    showSuccess("Quest updated", data.habit.name, 2500);
   };
 
-  const addHabit = async (weekdays, category, weeklyTarget) => {
+  const loadReminderStatus = useCallback(async signal => {
+    if (!window.isSecureContext || !("serviceWorker" in navigator) || !("PushManager" in window) ||
+        !("Notification" in window) || Notification.permission !== "granted") return null;
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return null;
+    const response = await authFetch(API_URL + "/api/push/status", {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    });
+    if (!response.ok) throw new Error("Could not check notifications.");
+    return response.json();
+  }, [authFetch]);
+
+  const addHabit = async (weekdays, category, weeklyTarget, description, reminderTime) => {
     const name = newHabitName.trim();
     if (!name || creatingHabit) return false;
 
     setCreatingHabit(true);
     try {
-      const data = await questRequest("habits", "POST", { name, weekdays, category, weeklyTarget });
+      const data = await questRequest("habits", "POST", { name, weekdays, category, weeklyTarget, description, reminderTime });
       if (!data.habit?.id) throw new Error("Could not confirm the save.");
       syncQuestBoard(data);
+      if (data.alreadyExists && ((description.trim() && data.habit.description !== description.trim()) ||
+          (reminderTime && data.habit.reminder_time?.slice(0, 5) !== reminderTime))) {
+        showWarning("Quest already exists", "Edit the existing quest to change its options.", 4000);
+        return false;
+      }
       setNewHabitName("");
       if (data.alreadyExists) showWarning("Already on your board", name, 3000);
       return true;
@@ -1052,7 +1066,8 @@ function App() {
                 player={userData}
                 claimBoss={claimBoss}
                 progress={userData.questProgress}
-                saveSchedule={saveSchedule}
+                saveQuest={saveQuest}
+                loadReminderStatus={loadReminderStatus}
                 showWeekly={general.weekly}
                 focusMode={general.focusMode}
                 habits={habits}

@@ -31,7 +31,50 @@ function validSubscription(subscription) {
 
 function validPreferences(prefs) {
   return Object.keys(messages).every(key => typeof prefs?.[key] === "boolean") &&
-    (prefs.boss === undefined || typeof prefs.boss === "boolean");
+    ["boss", "custom", "showNames"].every(key => prefs[key] === undefined || typeof prefs[key] === "boolean");
+}
+
+// Older subscriptions have no custom preference. A time on a quest is opt-in.
+const customEnabled = "coalesce(p.preferences->'custom','true'::jsonb)='true'::jsonb";
+
+async function claimQuestReminders(pool) {
+  const { rows } = await pool.query(`
+    WITH due AS (
+      SELECT p.endpoint, p.user_id, h.id, h.reminder_time,
+        CASE WHEN p.preferences->'showNames'='true'::jsonb THEN h.name END AS label
+      FROM habits h JOIN quest_push p ON p.user_id=h.user_id
+      WHERE NOT h.archived AND h.reminder_time IS NOT NULL AND ${customEnabled}
+        AND h.reminder_time <= CURRENT_TIMESTAMP::time
+        AND CURRENT_DATE + h.reminder_time > CURRENT_TIMESTAMP - interval '5 minutes'
+        AND h.reminder_set_at <= CURRENT_DATE + h.reminder_time
+        AND extract(isodow FROM CURRENT_DATE)::int = ANY(h.weekdays)
+        AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE
+        AND (h.weekly_start IS NULL OR EXISTS (
+          SELECT 1 FROM weekly_goal(h.id,CURRENT_DATE) WHERE cardinality(days)<target
+        ))
+    ), claimed AS (
+      INSERT INTO quest_reminder_deliveries(endpoint,habit_id,game_day)
+      SELECT endpoint,id,CURRENT_DATE FROM due ORDER BY endpoint,id
+      ON CONFLICT (endpoint,habit_id) DO UPDATE SET game_day=EXCLUDED.game_day
+        WHERE quest_reminder_deliveries.game_day < EXCLUDED.game_day
+      RETURNING endpoint,habit_id,game_day
+    )
+    SELECT p.endpoint, p.keys, p.user_id, c.game_day::text AS day,
+      to_char(d.reminder_time,'HH24:MI') AS slot,
+      array_agg(d.id ORDER BY d.id) AS ids,
+      array_agg(d.label ORDER BY d.id) FILTER (WHERE d.label IS NOT NULL) AS names
+    FROM claimed c JOIN due d ON d.endpoint=c.endpoint AND d.id=c.habit_id
+    JOIN quest_push p ON p.endpoint=c.endpoint AND p.user_id=d.user_id
+    GROUP BY p.endpoint, p.keys, p.user_id, c.game_day, d.reminder_time`);
+  return rows.map(row => {
+    const count = row.ids.length;
+    const title = count === 1 ? "Time for your quest" : `${count} quests to complete`;
+    const body = row.names
+      ? row.names.slice(0, 3).map(name => name.length > 60 ? name.slice(0, 59) + "…" : name).join(" · ") +
+        (count > 3 ? ` +${count - 3} more` : "")
+      : "Open Gambit to see what's on your board.";
+    return { ...row, kind: "custom", title, body };
+  });
 }
 
 // Use the same calendar as the quest reset. Claim each delivery before sending
@@ -51,6 +94,7 @@ async function deliver(pool, send = webPush.sendNotification.bind(webPush)) {
       AND last_sent ->> kind IS DISTINCT FROM day
       AND (kind = 'weekly' OR EXISTS (
         SELECT 1 FROM habits h WHERE h.user_id = p.user_id AND NOT h.archived AND weekday = ANY(h.weekdays)
+        AND (h.reminder_time IS NULL OR NOT (${customEnabled}))
         AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE
         AND (h.weekly_start IS NULL OR EXISTS (
           SELECT 1 FROM weekly_goal(h.id,CURRENT_DATE) WHERE cardinality(days)<target
@@ -82,15 +126,21 @@ async function deliver(pool, send = webPush.sendNotification.bind(webPush)) {
     FROM pending q WHERE p.endpoint=q.endpoint AND p.user_id=q.user_id AND kind IS NOT NULL
       AND p.preferences->'boss'='true'::jsonb AND p.last_sent->>kind IS DISTINCT FROM stamp
     RETURNING p.endpoint,p.keys,p.user_id,kind,stamp AS day`);
-  rows.push(...bosses.rows);
+  rows.push(...bosses.rows, ...await claimQuestReminders(pool));
   for (let i = 0; i < rows.length; i += 10) {
-    await Promise.all(rows.slice(i, i + 10).map(async ({ endpoint, keys, user_id, kind, day }) => {
-      const [title, body] = messages[kind] ?? bossMessages[kind];
+    await Promise.all(rows.slice(i, i + 10).map(async row => {
+      const { endpoint, keys, user_id, kind, day } = row;
+      const [title, body] = messages[kind] ?? bossMessages[kind] ?? [row.title, row.body];
+      const tag = kind === "custom" ? `custom-${row.slot}` : kind;
       try {
-        await send({ endpoint, keys }, JSON.stringify({ title, body, kind }), { TTL: 3600, timeout: 8000 });
+        await send({ endpoint, keys }, JSON.stringify({ title, body, kind, tag }),
+          { TTL: kind === "custom" ? 300 : 3600, timeout: 8000 });
       } catch (error) {
         if ([404, 410].includes(error.statusCode)) {
           await pool.query("DELETE FROM quest_push WHERE endpoint=$1 AND user_id=$2", [endpoint, user_id]);
+        } else if (kind === "custom") {
+          await pool.query(`DELETE FROM quest_reminder_deliveries
+            WHERE endpoint=$1 AND habit_id=ANY($2::int[]) AND game_day=$3`, [endpoint, row.ids, day]);
         } else {
           console.error("Push delivery failed", error.statusCode);
           await pool.query(`UPDATE quest_push SET last_sent = last_sent - $3::text
@@ -111,10 +161,13 @@ function setupPush(app, pool, auth) {
 
   app.post("/api/push/status", auth, async (req, res) => {
     const { rows } = await pool.query(
-      "SELECT preferences FROM quest_push WHERE user_id=$1 AND endpoint=$2",
+      `SELECT preferences, CURRENT_DATE::text AS day, ARRAY(
+         SELECT d.habit_id FROM quest_reminder_deliveries d JOIN habits h ON h.id=d.habit_id
+         WHERE d.endpoint=p.endpoint AND d.game_day=CURRENT_DATE AND h.user_id=p.user_id
+       ) AS delivered FROM quest_push p WHERE user_id=$1 AND endpoint=$2`,
       [req.userId, req.body?.endpoint || null],
     );
-    res.json({ publicKey, preferences: rows[0]?.preferences });
+    res.json({ publicKey, ...rows[0] });
   });
 
   app.put("/api/push", auth, async (req, res) => {
@@ -145,7 +198,7 @@ function setupPush(app, pool, auth) {
   if (publicKey && !process.env.VERCEL && process.env.PUSH_SCHEDULER === "true") {
     const tick = () => deliver(pool).catch(error => console.error("Reminder job failed", error.message));
     tick();
-    setInterval(tick, 15 * 60 * 1000).unref();
+    setInterval(tick, 60 * 1000).unref();
   }
 }
 

@@ -1,10 +1,34 @@
-# Quest board v1.5
+# Quest board v1.6.1
+
+## Smart reminders
+
+After v1.6.0, apply [20261216_smart_reminders.sql](migrations/20261216_smart_reminders.sql) as the database owner, then deploy the API, reminder worker and client in that order. Existing quests start with reminders off. Use the same PostgreSQL time zone on all instances. Update an external reminder job to run **every minute**. The built-in Node scheduler already uses this interval.
+
+In **Settings → Notifications**, enable push and custom quest reminders on each device. In **Quest options** or **Edit quest**, enable the reminder and pick a time in the displayed game zone. The API accepts `reminderTime` as 24-hour `HH:MM` or null to switch it off. Older clients that omit the field preserve the saved time. Custom alerts replace general daily and streak alerts for that quest on opted-in devices. Existing subscriptions support custom alerts when the player sets a time. Showing names on the lock screen requires separate opt-in. Descriptions never enter the delivery query.
+
+The worker groups eligible quests with the same time by device. A device receives at most one successful custom delivery for a quest per game day, including after time edits. Completed, archived, deleted, unscheduled and weekly goals already met are excluded. The job allows five minutes for scheduler delays and retries. Expired subscriptions are removed. Check the server integration suite with simulated sends, then verify a real subscribed device in staging, including the hidden-name default.
+
+## v1.6.0
+
+## Quest customization
+
+Apply [20261216_quest_customization.sql](migrations/20261216_quest_customization.sql) after the v1.5 weekly goals and starter quests migrations. Deploy the API before the client. The migration is repeatable. Existing quests start with a blank description and edit revision zero.
+
+Quick add still accepts a name alone. Open **Quest options** for the private description, category and repeat settings. On a saved quest, **Details** expands its description and **Edit quest** opens the editor. Descriptions accept up to 500 characters of plain text. Only the owner's board and quest responses include them. Activity, public profiles, social events, exports and notification previews omit them.
+
+The editor submits the name, description, category, schedule and current edit revision to `PATCH /api/habits/:id/schedule`. Edits keep the same quest ID and recorded clears. A conflicting edit returns HTTP 409. Reopen the editor to load the current version. Fixed quests can switch between daily and selected days. Weekly target changes start next Monday.
+
+## v1.5
+
+## First login
+
+Apply [20261216_starter_quests.sql](migrations/20261216_starter_quests.sql) after the weekly goals migration. Existing accounts keep their boards. New accounts receive three ordinary quests when they first open the dashboard. All quests opens initially so the weekend run is visible on weekdays. Deleting any or all starters is permanent. Reapplying the migration preserves this choice.
 
 ## Flexible weekly goals
 
 After [v1.4 activity tracking](ACTIVITY.md), apply [20261216_weekly_goals.sql](migrations/20261216_weekly_goals.sql) using the database owner. Deploy the API and reminder workers before the client. Older servers interpret every-day availability as a fixed schedule, so drain old instances before enabling weekly goal creation. The migration is repeatable and existing quests retain their schedules. No new scheduler is required.
 
-In Quests, open Repeat → Weekly target and choose 1–7 days. A player can have one active weekly goal per name and category. A fixed schedule with the same name can coexist. The schedule editor changes the category immediately and the weekly target the following Monday. To change between fixed and weekly modes, archive the original quest and create a new one.
+In Quests, open Quest options → Weekly target and choose 1–7 days. A player can have one active weekly goal per name and category. A fixed schedule with the same name can coexist. The schedule editor changes the category immediately and the weekly target the following Monday. To change between fixed and weekly modes, archive the original quest and create a new one.
 
 The API accepts an integer `weeklyTarget` on creation and weekly schedule edits. The database calendar determines the Monday start and the distinct days cleared. Completed goals stop accepting clears and daily reminders until Monday. Existing daily reward tiers, activity, party contributions, achievement totals and weekly missions include every clear. Perfect Day and daily streaks use fixed schedules only. Boss HP estimates include the remaining weekly clears that fit before Monday. Reaching a target adds no extra payout.
 
@@ -38,7 +62,7 @@ A quest completion that clears the last scheduled quest grants 10 extra gems onc
 
 1. From `server`, run `npx web-push generate-vapid-keys` once. Keep the same pair across deployments. Store the private key only on the server.
 2. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (a contact such as `mailto:admin@example.com`) in the API environment. Without these, the rest of the game works and the client explains that push is unavailable.
-3. For an always-running Node server set `PUSH_SCHEDULER=true`. The API checks on startup and every 15 minutes. For serverless hosting instead set a random `CRON_SECRET` and schedule an authenticated GET to `/api/cron/reminders` every 15 minutes with an `Authorization: Bearer <CRON_SECRET>` header. The route is disabled without the secret.
+3. For an always-running Node server set `PUSH_SCHEDULER=true`. The API checks on startup and every minute. For serverless hosting set a random `CRON_SECRET` and schedule an authenticated GET to `/api/cron/reminders` every minute with an `Authorization: Bearer <CRON_SECRET>` header. The route is disabled without the secret.
 4. Serve the client over HTTPS or localhost. In Settings → Notifications, enable push and allow the browser prompt. Subscriptions belong to the current browser profile. Enabling another account on the same browser transfers the subscription. Turn push off on shared devices before signing out.
 5. Check with a subscribed device and an unfinished quest at 09:00 game time. Streak reminders run at 20:00 for unfinished quests with a streak. Weekly reminders run Monday at noon. Each category is sent at most once per game day per device. Failed deliveries can retry within that hour. Expired subscriptions are removed.
 

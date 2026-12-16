@@ -1,3 +1,4 @@
+import { remaining } from "./battleTime";
 import { useEffect, useRef, useState } from "react";
 import QuestDialog from "./QuestDialog";
 import { bossBadges } from "./achievements";
@@ -77,13 +78,6 @@ function BattleLog({ history, next }) {
   );
 }
 
-function remaining(deadline) {
-  const mins = Math.ceil((Date.parse(deadline) - Date.now()) / 60000);
-  if (mins <= 0) return "Expired";
-  return mins >= 1440 ? Math.floor(mins / 1440) + "d " + Math.floor(mins / 60 % 24) + "h"
-    : Math.floor(mins / 60) + "h " + mins % 60 + "m";
-}
-
 export default function WeeklyBoss({ player, onClaim }) {
   const { name, element, damage, hp, claimed, deadline, rewards } = player.boss;
   const [time, setTime] = useState(() => remaining(deadline));
@@ -135,11 +129,11 @@ export default function WeeklyBoss({ player, onClaim }) {
       <button onClick={() => { setCelebrate(false); setError(""); setOpen(true); }} aria-haspopup="dialog"
         className="quest-surface text-left min-w-0 cursor-pointer rounded-sm p-3 lg:p-4">
         <span className="flex justify-between text-xs font-black tracking-wide uppercase text-brand">
-          Weekly boss <span aria-hidden="true">↗</span>
+          Weekly Boss <span className="text-[10px]">Solo</span>
         </span>
-        <span className="hidden lg:flex items-center gap-3 my-3">
-          <span className="size-12 shrink-0"><Sprite element={element} /></span>
-          <span className="font-black leading-tight">{name}
+        <span className="flex items-center gap-2 my-2 lg:my-3">
+          <span className="hidden lg:block size-12 shrink-0"><Sprite element={element} /></span>
+          <span className="text-xs lg:text-base font-black leading-tight">{name}
             <span className="block mt-1 font-medium text-xs text-muted">{element} · {time}</span>
           </span>
         </span>
@@ -156,7 +150,7 @@ export default function WeeklyBoss({ player, onClaim }) {
         <QuestDialog title={name} onClose={() => setOpen(false)}>
           <article className="quest-surface rounded-lg p-5 sm:p-6">
             <header className="flex justify-between items-center gap-2 pr-10 text-xs font-bold">
-              <span className="uppercase tracking-widest text-brand">Weekly boss · {element}</span>
+              <span className="uppercase tracking-widest text-brand">Weekly Boss · {element}</span>
               <span className="shrink-0">{time}</span>
             </header>
             <div className="boss-stage my-4">

@@ -116,6 +116,7 @@ function startApi() {
             data:{user:token==="player-two" ? {id:"00000000-0000-4000-8000-000000000002"} :
               token==="cycle" ? {id:"00000000-0000-4000-8000-000000000004"} :
               token==="five" ? {id:"00000000-0000-4000-8000-000000000005"} :
+              token==="new-player" ? {id:"00000000-0000-4000-8000-000000000014"} :
               token==="seven" ? {id:"00000000-0000-4000-8000-000000000007"} : null}
           })}})};
         default: return fromServer(name);
@@ -163,16 +164,29 @@ async function verify() {
   const parties=fs.readFileSync("server/migrations/20261215_parties.sql","utf8");
   await db.exec(parties);
   await db.exec(parties);
+  const raids=fs.readFileSync("server/migrations/20261216_party_raids.sql","utf8");
+  await db.exec(raids);
+  await db.exec(raids);
   const activity=fs.readFileSync("server/migrations/20261215_activity.sql","utf8");
   await db.exec(activity);
   await db.exec(activity);
   const weeklyGoals = fs.readFileSync("server/migrations/20261216_weekly_goals.sql","utf8");
   await db.exec(weeklyGoals);
   await db.exec(weeklyGoals);
+  const starters = fs.readFileSync("server/migrations/20261216_starter_quests.sql","utf8");
+  await db.exec(starters);
+  await db.exec(starters);
+  const customization = fs.readFileSync("server/migrations/20261216_quest_customization.sql","utf8");
+  await db.exec(customization);
+  await db.exec(customization);
+  const reminders = fs.readFileSync("server/migrations/20261216_smart_reminders.sql","utf8");
+  await db.exec(reminders);
+  await db.exec(reminders);
+  assert.equal((await db.query("SELECT description FROM habits WHERE id=1")).rows[0].description,"");
   for(const role of ["anon","authenticated"]){
     await db.exec("SET ROLE "+role);
     await assert.rejects(db.query("SELECT * FROM friendships"),/permission denied/);
-    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members","habit_schedules","habit_completions","weekly_targets"])
+    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members","habit_schedules","habit_completions","weekly_targets","quest_reminder_deliveries"])
       await assert.rejects(db.query("SELECT * FROM "+table),/permission denied/);
     await db.exec("RESET ROLE");
   }
@@ -424,6 +438,162 @@ async function verify() {
   await verifyActivity(api);
   await verifyQuestRaces(api,base);
   await verifyWeeklyGoals(api);
+  await verifyStarterQuests(api,starters);
+  await verifyQuestEditor(api);
+  await verifySmartReminders(api);
+}
+
+async function verifySmartReminders(api) {
+  const { deliver, validPreferences } = require("../push");
+  const prefs = {daily:false,weekly:false,streak:false,custom:true};
+  assert.ok(validPreferences(prefs));
+  assert.ok(!validPreferences({...prefs,showNames:"true"}));
+  assert.ok(!validPreferences({...prefs,custom:1}));
+  const request = (path,body,status=200,method) => api("/api/"+path,status,body,"new-player",method);
+  const sent = [];
+  const tick = (time,send) => {
+    gameTime = time + ":00+07";
+    return deliver({query},send ?? (async ({endpoint},payload) => {
+      if (endpoint.startsWith("smart-")) sent.push({endpoint,...JSON.parse(payload)});
+    }));
+  };
+  await db.exec("SET TIME ZONE 'Asia/Jakarta'");
+  gameTime = "2027-04-19 06:00:00+07";
+  for (const [device,p] of [["private",prefs],["named",{...prefs,showNames:true}],["off",{...prefs,custom:false}]]) {
+    await db.query("INSERT INTO quest_push(endpoint,user_id,keys,preferences) VALUES($1,14,'{}',$2)",["smart-"+device,p]);
+  }
+  const base = {name:"Morning run",description:"secret text",reminderTime:"07:32"};
+  for (const reminderTime of ["7:32","24:00","10:60",false,123]) await request("habits",{...base,reminderTime},400);
+  const add = async details => (await request("habits",{...base,...details})).habit;
+  const run = await add({weekdays:[1]});
+  assert.equal(run.reminder_time,"07:32:00");
+  const weekly = await add({name:"Write",weeklyTarget:1});
+  await add({name:"Weekend",weekdays:[6,7]});
+  const paused = await add({name:"Paused"});
+  await request("habits/"+paused.id+"/archive",{archived:true});
+  const removed = await add({name:"Removed"});
+  await request("habits/"+removed.id,undefined,200,"DELETE");
+  const cleared = await add({name:"Cleared"});
+  await request("habits/"+cleared.id+"/complete",{});
+  const edit = (h,time,status=200) => request("habits/"+h.id+"/schedule",
+    {weekdays:h.weekdays,revision:h.edit_revision,reminderTime:time},status);
+  const muted = await add({name:"Muted"});
+  await edit(muted,"bad",400);
+  assert.equal((await edit(muted,null)).habit.reminder_time,null);
+  await tick("2027-04-19 07:31");
+  assert.equal(sent.length,0);
+  await Promise.all([tick("2027-04-19 07:32"),tick("2027-04-19 07:32")]);
+  assert.equal(sent.length,2);
+  assert.ok(sent.every(s=>s.kind==="custom" && s.title.includes("2 quests")));
+  assert.equal(sent.find(s=>s.endpoint==="smart-named").body,"Morning run · Write");
+  assert.ok(!JSON.stringify(sent.find(s=>s.endpoint==="smart-private")).includes("Morning run"));
+  assert.ok(!JSON.stringify(sent).includes("secret text"));
+  const status = await request("push/status",{endpoint:"smart-private"});
+  assert.deepEqual(status.delivered.sort(),[run.id,weekly.id].sort());
+  await edit(run,"08:00");
+  await tick("2027-04-19 08:00");
+  assert.equal(sent.length,2);
+  await request("habits/"+weekly.id+"/complete",{});
+  await tick("2027-04-20 07:32");
+  assert.equal(sent.length,4);
+  assert.equal(sent.slice(2).find(s=>s.endpoint==="smart-named").body,"Cleared");
+  await tick("2027-04-26 07:32",async()=>{throw {statusCode:503};});
+  await tick("2027-04-26 07:33");
+  assert.equal(sent.length,6);
+  assert.ok(sent.slice(4).find(s=>s.endpoint==="smart-named").body.includes("Write"));
+  await tick("2027-04-26 07:34");
+  assert.equal(sent.length,6);
+  await add({name:"Midnight",reminderTime:"00:00"});
+  await add({name:"Next minute",reminderTime:"00:01"});
+  await tick("2027-04-26 23:59");
+  assert.equal(sent.length,6);
+  await tick("2027-04-27 00:01");
+  const midnight = sent.slice(6).filter(s=>s.endpoint==="smart-named");
+  assert.deepEqual(midnight.map(s=>s.tag).sort(),["custom-00:00","custom-00:01"]);
+  await tick("2027-04-27 00:02");
+  assert.equal(sent.length,10);
+  await add({name:"Already passed",reminderTime:"00:01"});
+  await tick("2027-04-27 00:03");
+  assert.equal(sent.length,10);
+  await tick("2027-04-28 00:10");
+  assert.equal(sent.length,10);
+  console.log("PASS grouped quest reminders, privacy, device preferences, schedule exclusions, retries and weekly reset");
+}
+
+async function verifyQuestEditor(api) {
+  const request = (path,body,status=200) => api("/api/"+path,status,body,"new-player");
+  const note = "Private notes\nSecond line <b>plain text</b>";
+  const fixed = {name:"Practice", description:note, weekdays:[1,3], category:"Study"};
+  for (const description of [null, 12, "x".repeat(501)]) await request("habits",{...fixed,description},400);
+  const {habit} = await request("habits",fixed);
+  assert.equal(habit.description,note);
+  const path = "habits/"+habit.id;
+  const edit = path+"/schedule";
+  const cleared = await request(path+"/complete",{});
+  const changes = {...fixed, name:"  Practice piano  ", description:"x".repeat(500),
+    category:"Personal", weekdays:[1,4], revision:habit.edit_revision};
+  await api("/api/"+edit,404,changes,"seven");
+  for (const name of ["  ","x".repeat(256),null]) await request(edit,{...changes,name},400);
+  await request(edit,{...changes,description:"x".repeat(501)},400);
+  const saved = (await request(edit,changes)).habit;
+  assert.equal(saved.name,"Practice piano");
+  assert.equal(saved.description,changes.description);
+  assert.deepEqual(saved.weekdays,[1,4]);
+  assert.equal(saved.category,"Personal");
+  assert.equal(saved.streak,1);
+  assert.equal(saved.best_streak,1);
+  assert.equal(saved.is_completed,true);
+  await request(edit,{...changes,name:"Stale"},409);
+  await request(path+"/complete",{},400);
+  const board = await request("dashboard");
+  assert.deepEqual(board.habits[0],saved);
+  assert.equal(board.user.gems,cleared.user.gems);
+  assert.equal(board.user.boss.damage,cleared.user.boss.damage);
+  const activity = await request("activity");
+  assert.deepEqual(activity.habits[0].clears,["2027-04-12"]);
+  assert.ok(!JSON.stringify(activity).includes(changes.description));
+  assert.ok(!JSON.stringify(await api("/api/players/14/showcase")).includes(changes.description));
+  const other = await request("habits",{...fixed, name:"Another"});
+  await request(edit,{...fixed,name:other.habit.name,revision:saved.edit_revision},409);
+  const empty = await request(edit,{...changes,description:"",revision:saved.edit_revision});
+  assert.equal(empty.habit.description,"");
+  const weekly = (await request("habits",{name:"Sketch",weeklyTarget:3})).habit;
+  const weeklyPath = "habits/"+weekly.id;
+  await request(weeklyPath+"/complete",{});
+  const edited = await request(weeklyPath+"/schedule",{
+    name:"Draw",description:note,revision:weekly.edit_revision,weeklyTarget:4,
+  });
+  assert.deepEqual(edited.habit.weekly.days,[1]);
+  assert.equal(edited.habit.weekly.target,3);
+  assert.equal(edited.habit.weekly.nextTarget,4);
+  assert.equal(edited.habit.description,note);
+  console.log("PASS quest customization, privacy, validation, conflicting edits and progress preservation");
+}
+
+async function verifyStarterQuests(api, migration) {
+  gameTime = "2027-04-07 09:00:00+07";
+  await db.exec(`INSERT INTO users(id,username,supabase_uid)
+    VALUES (14,'New player','00000000-0000-4000-8000-000000000014')`);
+  const dashboard = () => api("/api/dashboard",200,undefined,"new-player");
+  const boards = await Promise.all([dashboard(),dashboard()]);
+  assert.equal(boards.filter(board=>board.user.starterQuestsAdded).length,1);
+  const [first, second] = boards;
+  assert.deepEqual(first.habits,second.habits);
+  assert.deepEqual(first.habits.map(h=>h.category),["Study","Fitness","Personal"]);
+  assert.deepEqual(first.habits[0].weekdays,[1,2,3,4,5,6,7]);
+  assert.deepEqual(first.habits[1].weekdays,[6,7]);
+  assert.equal(first.habits[2].weekly.target,3);
+  assert.equal(first.user.questProgress.perfect.goal,1);
+  assert.equal(first.user.totalQuestsCompleted,0);
+  const remove = h => api("/api/habits/"+h.id,200,undefined,"new-player","DELETE");
+  await remove(first.habits[1]);
+  assert.deepEqual((await dashboard()).habits.map(h=>h.category),["Study","Personal"]);
+  await remove(first.habits[0]);
+  await remove(first.habits[2]);
+  await db.exec(migration);
+  gameTime = "2027-04-12 09:00:00+07";
+  assert.deepEqual((await dashboard()).habits,[]);
+  console.log("PASS one-time starter quests, overlapping first visits and permanent deletion");
 }
 
 async function verifyWeeklyGoals(api) {
@@ -567,6 +737,7 @@ async function verifyActivity(api) {
   const request=(url,status=200,body)=>api("/api/"+url,status,body,"seven");
   await api("/api/activity",401,undefined,"invalid");
   await request("habits",400,{name:"Bad",category:"Unknown"});
+  assert.equal((await request("dashboard")).habits.length,0);
   const created=await request("habits",200,{name:"Read privately",weekdays:[1,3],category:"Study"});
   const id=created.habits[0].id;
   const base="habits/"+id+"/";
@@ -662,13 +833,18 @@ async function verifySocial(api) {
   const other=await state("cycle");
   assert.deepEqual((await party()).invites,[]);
   assert.equal((await party()).party,undefined);
-  await act("create");
+  await api("/api/party/create",400,{name:"  "});
+  await api("/api/party/create",400,{name:"x".repeat(33)});
+  await api("/api/party/create",200,{name:"  Moon Runners  "});
   id=(await party()).party.id;
+  assert.equal((await party()).party.name,"Moon Runners");
   await act("create",409);
   await act("start",409);
   await act("invite",409,undefined,3);
   await act("invite",200,undefined,4);
   assert.equal((await party("cycle")).invites[0].id,id);
+  assert.equal((await party("cycle")).invites[0].name,"Moon Runners");
+  await api("/api/party/rename",409,{id,name:"Guest edit"},"cycle");
   await post("friends/4/remove");
   assert.equal((await party()).party.members.length,1);
   await post("friends/4/request");
@@ -679,6 +855,13 @@ async function verifySocial(api) {
   await act("accept",409,"cycle");
   await act("invite",200,undefined,4);
   await act("accept",200,"cycle");
+  await api("/api/party/rename",409,{id,name:"Member edit"},"cycle");
+  await api("/api/party/rename",400,{id,name:"Invalid\nname"});
+  await api("/api/party/rename",200,{id,name:"Daybreak"});
+  const team = await party("cycle");
+  assert.equal(team.party.name,"Daybreak");
+  assert.deepEqual(team.party.members.map(m=>m.id),[2,4]);
+  assert.deepEqual(team.raid,(await party()).raid);
   await act("start",409,"cycle");
   await act("create",409,"cycle");
   await act("start");
@@ -742,6 +925,7 @@ async function verifySocial(api) {
   await act("accept",200,"seven");
   await act("start");
   const full=(await party()).party;
+  assert.equal(full.name,"O'Brien's party");
   assert.equal(full.hp,280);
   assert.equal(full.damage,0);
   assert.equal(full.claimed,false);
@@ -825,6 +1009,7 @@ async function verifyBossCycle(request) {
   const dashboard=async()=> (await request("/api/dashboard")).user;
   const claim=(week,status)=>request("/api/boss/"+week+"/claim",status,{});
   const names=["Verdant Slime King","Infernal Knight","Frostbound Dragon","Shadow Monarch"];
+  const raids=["Twin Drakes","Sunforge Titan","Abyssal Kraken","Moonveil Moth"];
   clock(0);
   const {habits}=await request("/api/habits",200,{name:"Read daily"});
   const complete=(status=200)=>request("/api/habits/"+habits[0].id+"/complete",status,{});
@@ -834,6 +1019,12 @@ async function verifyBossCycle(request) {
     assert.equal(first.boss.week,date(monday));
     assert.equal(first.boss.name,names[week]);
     assert.equal(first.boss.next.name,names[(week+1)%4]);
+    const {raid}=await request("/api/party");
+    assert.equal(raid.name,raids[week]);
+    assert.equal(raid.next.name,raids[(week+1)%4]);
+    assert.equal(raid.next.week,date(monday+7));
+    assert.equal(raid.week,first.boss.week);
+    assert.equal(raid.deadline,first.boss.deadline);
     assert.equal(first.boss.damage,0);
     assert.equal(first.boss.hp,244);
     assert.equal(first.boss.claimed,false);

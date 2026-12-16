@@ -1,5 +1,12 @@
 const reward = 50;
 const monday = "date_trunc('week',CURRENT_DATE)::date";
+// Share the Monday boundary and four-week index with the solo boss.
+const raids = [
+  { id: "drakes", name: "Twin Drakes" },
+  { id: "titan", name: "Sunforge Titan" },
+  { id: "kraken", name: "Abyssal Kraken" },
+  { id: "moth", name: "Moonveil Moth" },
+];
 const friends = `SELECT CASE WHEN sender_id=$1 THEN recipient_id ELSE sender_id END AS id
   FROM friendships WHERE accepted_at IS NOT NULL AND (sender_id=$1 OR recipient_id=$1)`;
 
@@ -14,37 +21,51 @@ const battles = `WITH contributions AS (
 )`;
 
 async function partyState(pool, player) {
-  const { rows } = await pool.query(`
-    SELECT p.id, p.leader_id AS leader, p.monday::text AS week, p.hp, m.joined,
-           u.username, EXISTS(SELECT 1 FROM coop_rewards WHERE player_id=$1 AND monday=p.monday) AS claimed
-    FROM quest_party_members m JOIN quest_parties p ON p.id=m.party_id
-    JOIN users u ON u.id=p.leader_id
-    WHERE m.player_id=$1 AND m.monday=${monday}
-      AND (m.joined OR p.leader_id IN (${friends})) ORDER BY p.id DESC`, [player]);
+  const { rows: [calendar] } = await pool.query(`
+    WITH calendar AS (SELECT ${monday} AS start_day)
+    SELECT start_day::text AS week, boss_index(start_day) AS idx,
+      (start_day+7)::timestamptz AS deadline, (start_day+7)::text AS next_week,
+      boss_index(start_day+7) AS next_idx,
+      EXISTS(SELECT 1 FROM coop_rewards WHERE player_id=$1 AND monday=start_day) AS claimed,
+      coalesce((SELECT json_agg(entry ORDER BY entry.id DESC) FROM (
+        SELECT p.id, p.leader_id AS leader, p.monday::text AS week, p.hp, m.joined,
+          u.username, coalesce(p.name, u.username || '''s party') AS name
+        FROM quest_party_members m JOIN quest_parties p ON p.id=m.party_id
+        JOIN users u ON u.id=p.leader_id
+        WHERE m.player_id=$1 AND m.monday=start_day
+          AND (m.joined OR p.leader_id IN (${friends}))
+      ) entry),'[]') AS memberships
+    FROM calendar`, [player]);
+  const raid = {
+    ...raids[calendar.idx], week: calendar.week, deadline: calendar.deadline,
+    next: { ...raids[calendar.next_idx], week: calendar.next_week },
+  };
+  const rows = calendar.memberships;
   const party = rows.find(row => row.joined);
-  if (!party) return { invites: rows, reward };
+  if (!party) return { invites: rows, reward, raid, claimed: calendar.claimed };
   const { rows: [stats] } = await pool.query(`${battles}
     SELECT damage, contributors, COALESCE((
-      SELECT json_agg(roster ORDER BY joined DESC, username) FROM (
-        SELECT u.id, u.username, m.joined, coalesce(c.points,0) AS points
+      SELECT json_agg(roster ORDER BY (id=$3) DESC, joined DESC, username) FROM (
+        SELECT u.id, u.username, u.level, u.profile->>'avatar' AS avatar,
+          m.joined, coalesce(c.points,0) AS points
         FROM quest_party_members m JOIN users u ON u.id=m.player_id
         LEFT JOIN contributions c ON c.player_id=m.player_id
-        WHERE m.party_id=$2 AND (m.joined OR $1=$3)
+        WHERE m.party_id=$2 AND (m.joined OR $1::int=$3::int)
       ) roster
     ),'[]') AS members FROM totals`, [player, party.id, party.leader]);
   const candidates = !party.hp && party.leader === player ? (await pool.query(`
     SELECT id, username FROM users WHERE id IN (${friends})
     AND NOT EXISTS (SELECT 1 FROM quest_party_members WHERE player_id=users.id
       AND monday=${monday} AND (joined OR party_id=$2)) ORDER BY username`, [player,party.id])).rows : [];
-  return { party: { ...party, ...stats }, candidates, reward };
+  return { party: { ...party, ...stats, claimed: calendar.claimed }, candidates, reward, raid };
 }
 
 class PartyConflict extends Error {}
 
-async function updateParty(db, player, action, id, target) {
+async function updateParty(db, player, action, id, target, name) {
   if (action === "create") {
-    const { rows } = await db.query(`INSERT INTO quest_parties(leader_id,monday)
-      VALUES ($1,${monday}) RETURNING id`, [player]);
+    const { rows } = await db.query(`INSERT INTO quest_parties(leader_id,monday,name)
+      VALUES ($1,${monday},$2) RETURNING id`, [player,name]);
     await db.query(`INSERT INTO quest_party_members(party_id,monday,player_id,joined)
       VALUES ($1,${monday},$2,true)`, [rows[0].id,player]);
     return;
@@ -58,6 +79,11 @@ async function updateParty(db, player, action, id, target) {
   if (!self) throw new PartyConflict("You are not in this party.");
   const leader = party.leader_id === player;
   const joined = members.filter(m => m.joined);
+  if (action === "rename") {
+    if (!leader || !self.joined) throw new PartyConflict("Only the leader can rename the party.");
+    await db.query("UPDATE quest_parties SET name=$1 WHERE id=$2", [name,id]);
+    return;
+  }
   if (action === "leave" && self.joined) {
     if (leader && !party.hp) {
       await db.query("DELETE FROM quest_parties WHERE id=$1", [id]);
@@ -74,7 +100,7 @@ async function updateParty(db, player, action, id, target) {
       ON CONFLICT DO NOTHING RETURNING player_id
     ) UPDATE users SET gems=coalesce(gems,0)+$4 FROM paid
       WHERE id=player_id RETURNING gems`, [player,id,party.hp,reward]);
-    if (!rows.length) throw new PartyConflict("No weekly party reward available.");
+    if (!rows.length) throw new PartyConflict("No Party Raid reward available.");
     return rows[0];
   }
   if (party.hp) throw new PartyConflict("The fight has already started.");
@@ -119,6 +145,12 @@ function setupParties(app, pool, auth, isGameId) {
   app.post("/api/party/:action", auth, async (req,res) => {
     const { action } = req.params;
     const { id, target } = req.body ?? {};
+    const rawName = req.body?.name;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    if ((action === "rename" || (action === "create" && rawName !== undefined)) &&
+        (!name || name.length > 32 || /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(name))) {
+      return res.status(400).json({ error: "Choose a party name of 1–32 characters." });
+    }
     if ((action !== "create" && !isGameId(id)) ||
         (["invite","remove"].includes(action) && !isGameId(target))) {
       return res.status(400).json({error:"Invalid party or player."});
@@ -126,7 +158,7 @@ function setupParties(app, pool, auth, isGameId) {
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
-      const result = await updateParty(db,req.userId,action,Number(id),Number(target));
+      const result = await updateParty(db,req.userId,action,Number(id),Number(target),name || null);
       if (action === "create" || action === "accept") {
         await db.query(`DELETE FROM quest_party_members WHERE player_id=$1 AND NOT joined AND monday=${monday}`, [req.userId]);
       }

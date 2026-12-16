@@ -44,7 +44,7 @@ async function weeklyBoss(db, user, bonus, hit) {
       WHERE h.user_id=$1 AND NOT h.archived AND h.weekly_start IS NOT NULL
     )
     SELECT start_day::text AS week, (start_day+7)::timestamptz AS deadline,
-      boss_index(start_day) AS boss, (start_day+7)::text AS next_week,
+      boss_index(start_day) AS boss, boss_index(start_day+7) AS next_boss, (start_day+7)::text AS next_week,
       b.hp, days, ARRAY(SELECT mission FROM quest_bonuses
         WHERE user_id=$1 AND period_start=start_day) AS paid,
       COALESCE(b.damage,0) AS damage, b.claimed, quests+extra AS quests,
@@ -68,7 +68,7 @@ async function weeklyBoss(db, user, bonus, hit) {
       ON CONFLICT (user_id,monday) DO UPDATE SET damage=EXCLUDED.damage`, [user.id, week, hp, damage]);
   }
   return { week, deadline, ...bossInfo(state.boss), hp: hp || null,
-    next: { ...bossInfo((state.boss + 1) % rotation.length), week: state.next_week },
+    next: { ...bossInfo(state.next_boss), week: state.next_week },
     damage, claimed: !!claimed, strike, rewards };
 }
 
