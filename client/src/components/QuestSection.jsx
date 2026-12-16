@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import QuestDialog from "./QuestDialog";
 import QuestEditor, { QuestOptions } from "./QuestEditor";
 import WeeklyBoss from "./WeeklyBoss";
@@ -136,6 +136,11 @@ const QuestSection = ({
   const pendingDelete = habits.find(habit => habit.id === deleteId);
   const [draggedHabit, setDraggedHabit] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInput = useRef(null);
+  useEffect(() => {
+    if (searchOpen) searchInput.current?.focus();
+  }, [searchOpen]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState(player.starterQuestsAdded ? "all" : "today");
   const [draft, setDraft] = useState({});
@@ -211,24 +216,35 @@ const QuestSection = ({
   const sidebar = hasExtras && !collapsed;
 
   return (
-    <div className={`w-full mx-auto px-3 sm:px-5 pt-5 pb-12 ${sidebar ? "max-w-6xl" : "max-w-5xl"}`}>
-      <div className={`grid gap-5 items-start ${sidebar ? "lg:grid-cols-[minmax(0,2.1fr)_minmax(18rem,1fr)]" : ""}`}>
+    <div className={`w-full mx-auto px-2 sm:px-5 pt-2 sm:pt-5 pb-4 lg:pb-12 ${sidebar ? "max-w-6xl" : "max-w-5xl"}`}>
+      <div className={`grid gap-3 sm:gap-5 items-start ${sidebar ? "lg:grid-cols-[minmax(0,2.1fr)_minmax(18rem,1fr)]" : ""}`}>
         <section className="min-w-0" aria-label="Quest board">
           {/* Top Bar: Search + Filter */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-            <div className="relative flex-1">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-3 mb-2 sm:mb-4">
+            <button type="button" aria-label={searchOpen ? "Close search" : "Search quests"}
+              aria-expanded={searchOpen} aria-controls="quest-search"
+              className="order-2 sm:hidden grid place-items-center size-10 rounded border border-line bg-panel text-brand"
+              onClick={() => { if (searchOpen) setSearchQuery(""); setSearchOpen(!searchOpen); }}>
+              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                {searchOpen ? <path d="M5 5l14 14M19 5 5 19" /> :
+                  <><circle cx="10" cy="10" r="6" /><path d="M15 15l6 6" /></>}
+              </svg>
+            </button>
+            <div id="quest-search" className={`relative order-3 w-full sm:order-first sm:flex-1 ${searchOpen || searchQuery ? "" : "hidden sm:block"}`}>
               <input
+                ref={searchInput}
+                aria-label="Search quests"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search quests..."
-                className="w-full px-4 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
+                className="w-full pl-3 pr-10 py-2 text-sm border rounded-sm focus:outline-none focus:ring-2 bg-panel text-copy placeholder-muted border-edge focus:ring-highlight focus:border-highlight"
               />
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted hover:text-copy"
+                  onClick={() => { setSearchQuery(""); searchInput.current?.focus(); }}
+                  aria-label="Clear search" className="absolute right-0 top-1/2 -translate-y-1/2 size-9 text-xs text-muted hover:text-copy"
                 >
                   ✕
                 </button>
@@ -236,18 +252,19 @@ const QuestSection = ({
             </div>
 
             <div
-              className="flex flex-wrap border rounded-sm p-1 shrink-0 bg-sunken border-line"
+              className="flex flex-1 sm:flex-none border rounded-sm p-1 bg-sunken border-line"
             >
               {["today", "active", "completed", "all"].map((f) => (
                 <button
                   key={f}
                   type="button"
+                  aria-pressed={statusFilter === f}
                   onClick={() => setStatusFilter(f)}
-                  className={`flex-1 whitespace-nowrap px-2 sm:px-3 py-1.5 text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
+                  className={`flex-1 whitespace-nowrap px-1 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold rounded-sm capitalize transition-all cursor-pointer ${
                     statusFilter === f ? "bg-action text-white" : "text-muted hover:text-copy"
                   }`}
                 >
-                  {f === "all" ? "All quests" : f}
+                  {f === "all" ? <>All<span className="hidden sm:inline"> quests</span></> : f}
                 </button>
               ))}
             </div>
@@ -257,7 +274,7 @@ const QuestSection = ({
           <div className="border rounded-sm bg-board border-line">
             {/* Column Header */}
             <div
-              className="flex flex-wrap items-center gap-2 px-4 py-3 border-b bg-sunken border-line"
+              className="flex flex-wrap items-center gap-1.5 px-2 py-2 sm:gap-2 sm:px-4 sm:py-3 border-b bg-sunken border-line"
             >
               <h2
                 className="text-sm font-black uppercase tracking-wide text-copy"
@@ -271,7 +288,7 @@ const QuestSection = ({
                 {filteredHabits.length}
                 <span className="sr-only"> quests shown</span>
               </span>
-              <span className="sm:ml-auto text-xs font-bold text-brand">
+              <span className="ml-auto text-[11px] sm:text-xs font-bold text-brand">
                 {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
                   due.length ? `Perfect Day · ${completedToday}/${due.length} · +10 gems` : "No fixed quests today"}
               </span>
@@ -303,7 +320,7 @@ const QuestSection = ({
               }}
             >
               <fieldset disabled={creatingHabit} aria-busy={creatingHabit}
-                className="min-w-0 grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-3 border-b bg-panel border-line"
+                className="min-w-0 grid grid-cols-[minmax(0,1fr)_auto] gap-1.5 sm:gap-2 items-center p-2 sm:p-3 border-b bg-panel border-line"
               >
                 <input
                   type="text"
@@ -330,7 +347,7 @@ const QuestSection = ({
             </form>
 
             {/* Habits List */}
-            <div className="p-2 sm:p-4 space-y-3">
+            <div className="p-1.5 sm:p-4 space-y-1.5 sm:space-y-3">
               {filteredHabits.length === 0 ? (
                 <div
                   className="p-6 text-center border border-dashed rounded-sm text-sm border-edge text-muted"
@@ -374,11 +391,11 @@ const QuestSection = ({
                       onDragLeave={handleDragLeave}
                       onDrop={(e) => handleDrop(e, habit)}
                       onDragEnd={handleDragEnd}
-                      className={`p-3 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
+                      className={`p-2 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
                     >
                       <div className="text-left flex-1 min-w-0">
                         <h3
-                          className={`text-base font-semibold truncate ${
+                          className={`text-sm sm:text-base font-semibold truncate ${
                             finished
                               ? `text-muted line-through`
                               : "text-copy"
@@ -387,7 +404,7 @@ const QuestSection = ({
                           {habit.name}
                         </h3>
                         <p
-                          className="text-xs font-bold mt-2 flex flex-wrap items-center gap-1 text-muted"
+                          className="text-xs font-bold mt-0.5 sm:mt-2 flex flex-wrap items-center gap-1 text-muted"
                         >
                           <span className="relative group inline-flex">
                             <StreakIcon className="w-3.5 h-3.5 cursor-help" />
@@ -401,7 +418,7 @@ const QuestSection = ({
                             {habit.category}
                           </>}
                         </p>
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs mt-1 text-muted">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs sm:mt-1 text-muted">
                           <span>{goal ? weeklyLabel(goal.target) : describe(habit.weekdays ?? everyDay)}</span>
                           {habit.reminder_time && (
                             <span className="inline-flex items-center gap-1 tabular-nums" title={`Reminder · ${progress.zone}`}>
@@ -427,7 +444,7 @@ const QuestSection = ({
                             type="button"
                             disabled={pendingClears.includes(habit.id)}
                             onClick={() => completeHabit(habit.id)}
-                            className="px-2 sm:px-4 py-2 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
+                            className="px-2 sm:px-4 py-2 min-h-10 sm:min-h-0 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
                           >
                             {pendingClears.includes(habit.id) ? "Saving..." : "Complete"}
                           </button>

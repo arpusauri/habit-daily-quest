@@ -31,25 +31,7 @@ import Dropdown from "./assets/icons/down.svg?react";
 import GachaIcon from "./assets/icons/stars.svg?react";
 import GemIcon from "./assets/icons/gem.svg?react";
 import ShardIcon from "./assets/icons/shard.svg?react";
-{
-  /* Ikon hamburger sederhana — taruh di dekat komponen ikon lain */
-}
-const HamburgerIcon = (props) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <line x1="4" y1="6" x2="20" y2="6" />
-    <line x1="4" y1="12" x2="20" y2="12" />
-    <line x1="4" y1="18" x2="20" y2="18" />
-  </svg>
-);
+import GameTabs from "./components/GameTabs";
 
 const GACHA_ANIMATION_MS = { rolling: 3200, ssr: 1750 };
 // Each tick marks a card crossing the center, from the opening burst to the final glide.
@@ -162,7 +144,6 @@ function App() {
     setSettingsByPlayer(previous => ({ ...previous, [settingsKey]: values }));
   };
   const playSound = type => { if (general.sound) soundEffect(type); };
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef(null);
   const [loadedAccount, setLoadedAccount] = useState(null);
   const [failedAccount, setFailedAccount] = useState(null);
@@ -760,7 +741,7 @@ function App() {
 
 
   return (
-    <div className="game-shell min-h-screen w-full flex flex-col" data-game-theme={userData.equipped_theme || "default"}>
+    <div className="game-shell min-h-dvh w-full flex flex-col" data-game-theme={userData.equipped_theme || "default"}>
       {userData.equipped_theme === "ssr_matrix" && (
         <div aria-hidden="true" className="code-rain">
           {Array.from({ length: 32 }, (_, index) => (
@@ -770,127 +751,29 @@ function App() {
           ))}
         </div>
       )}
-      <div className="relative flex min-h-svh w-full flex-1 flex-col overflow-x-clip">
-        <header className="game-nav w-full bg-nav shadow-xl relative z-30">
-          <div className="max-w-8xl mx-auto px-4 sm:px-6 flex items-stretch justify-between gap-4 flex-wrap sm:flex-nowrap">
-            {/* SISI KIRI: Hamburger (mobile) + Title + Tabs (desktop) */}
-            <div className="flex items-stretch gap-4 min-w-0">
-              {/* Hamburger — hanya muncul di mobile */}
-              <button
-                type="button"
-                onClick={() => setMobileNavOpen((prev) => !prev)}
-                className="flex lg:hidden items-center justify-center shrink-0 text-white hover:text-muted transition-colors cursor-pointer px-1"
-                aria-label="Toggle menu"
-              >
-                <HamburgerIcon className="w-6 h-6" />
-              </button>
-
-              {/* Title — disembunyikan di mobile */}
-              <div className="hidden lg:flex items-center py-3 shrink-0">
-                <h1 className="text-lg font-black text-white tracking-wider cursor-pointer select-none">
-                  Gambit
-                </h1>
-              </div>
-
-              {/* Tabs — hanya muncul di desktop */}
-              <nav className="hidden lg:flex items-stretch gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("quests")}
-                  className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "quests" ? "" : "hover:bg-white/15"
-                  }`}
-                >
-                  Quests
-                  <span
-                    className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "quests" ? "bg-highlight" : "bg-transparent"
-                    }`}
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("heatmap")}
-                  className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "heatmap" ? "" : "hover:bg-white/15"
-                  }`}
-                >
-                  Activity
-                  <span
-                    className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "heatmap"
-                        ? "bg-highlight"
-                        : "bg-transparent"
-                    }`}
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("leaderboard")}
-                  className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "leaderboard" ? "" : "hover:bg-white/15"
-                  }`}
-                >
-                  Leaderboard
-                  <span
-                    className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "leaderboard"
-                        ? "bg-highlight"
-                        : "bg-transparent"
-                    }`}
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("inventory")}
-                  className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "inventory" ? "" : "hover:bg-white/15"
-                  }`}
-                >
-                  Inventory
-                  <span
-                    className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "inventory"
-                        ? "bg-highlight"
-                        : "bg-transparent"
-                    }`}
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("shop")}
-                  className={`relative flex items-center px-3 text-sm text-white font-bold transition-colors cursor-pointer ${
-                    activeTab === "shop" ? "" : "hover:bg-white/15"
-                  }`}
-                >
-                  Shops
-                  <span
-                    className={`absolute left-0 right-0 bottom-0 h-[4px] ${
-                      activeTab === "shop" ? "bg-highlight" : "bg-transparent"
-                    }`}
-                  />
-                </button>
-              </nav>
+      <div className="game-content relative flex w-full flex-1 flex-col overflow-x-clip">
+        <header className="game-nav w-full bg-nav shadow-sm lg:shadow-xl relative z-30">
+          <div className="max-w-8xl mx-auto px-3 sm:px-6 flex items-stretch justify-between gap-2 lg:gap-4">
+            <div className="contents lg:flex items-stretch lg:gap-4 min-w-0">
+              <h1 className="hidden lg:flex items-center text-lg font-black text-white tracking-wider">
+                Gambit
+              </h1>
+              <GameTabs activeTab={activeTab} onSelect={tab => {
+                setMenuOpen(false);
+                setActiveTab(tab);
+                window.scrollTo({ top: 0, behavior: "instant" });
+              }} />
             </div>
 
-            {/* SISI KANAN: Gems/Shards (desktop only), Gacha, Menu, Profile */}
-            <div className="flex items-center gap-3 sm:gap-6 shrink-0 py-3">
-              {/* Currency — disembunyikan di mobile, dipindah ke panel */}
-              <div className="hidden lg:flex items-center gap-1.5">
-                <ShardIcon className="w-5 h-5 text-yellow-400" />
-                <span className="text-md font-bold text-white">
-                  {userData?.shards || 0}
+            <div className="flex flex-1 justify-end items-center gap-1 sm:gap-4 lg:gap-6 min-w-0 py-1 lg:py-3">
+              <div className="mr-auto lg:mr-0 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-4 text-xs sm:text-base font-bold text-white tabular-nums">
+                <span className="flex items-center gap-1">
+                  <ShardIcon aria-hidden="true" className="size-4 sm:size-5 text-yellow-400" />
+                  <span className="sr-only">Shards </span>{userData.shards || 0}
                 </span>
-              </div>
-
-              <div className="hidden lg:flex items-center gap-1.5 px-2 py-1.5">
-                <GemIcon className="w-5 h-5 text-yellow-400" />
-                <span className="text-md font-bold text-white">
-                  {userData?.gems || 0}
+                <span className="flex items-center gap-1">
+                  <GemIcon aria-hidden="true" className="size-4 sm:size-5 text-yellow-400" />
+                  <span className="sr-only">Gems </span>{userData.gems || 0}
                 </span>
               </div>
 
@@ -898,23 +781,23 @@ function App() {
               <button
                 type="button"
                 onClick={() => setShowBanner(true)}
-                className="flex items-center justify-center transition-all active:scale-95 cursor-pointer text-sm"
+                className="flex size-11 lg:size-auto shrink-0 items-center justify-center transition-all active:scale-95 cursor-pointer text-sm"
                 title="Gacha Banner"
               >
                 <GachaIcon className="w-6 h-6 sm:w-7 sm:h-7 text-white hover:text-muted transition-colors" />
               </button>
 
               {/* Grup Dropdown Menu + Profile */}
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-1 lg:gap-3">
                 {/* Nama + Arrow — buka Dropdown Menu */}
-                <div className="relative" ref={menuRef}>
+                <div className="relative min-w-0" ref={menuRef}>
                   <button
                     type="button"
                     onClick={() => setMenuOpen((prev) => !prev)}
-                    className={`flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors cursor-pointer ${
+                    className={`flex items-center max-w-full min-h-11 lg:min-h-0 gap-1 lg:gap-2 px-1 lg:px-2 py-1.5 rounded-md transition-colors cursor-pointer ${
                       menuOpen ? "bg-white/15" : "hover:bg-white/10"
                     }`}
-                    aria-label="Menu"
+                    aria-label="Menu" aria-expanded={menuOpen}
                   >
                     <Dropdown
                       className={`w-3 h-3 shrink-0 text-white hover:text-muted transition-transform ${
@@ -922,7 +805,7 @@ function App() {
                       }`}
                     />
                     <h2
-                      data-font={userData.equipped_font} className="player-name max-w-32 truncate text-lg font-black leading-tight text-white"
+                      data-font={userData.equipped_font} className="player-name max-w-32 truncate text-sm sm:text-lg font-black leading-tight text-white"
                     >
                       {userData?.username || "Player"}
                     </h2>
@@ -998,60 +881,6 @@ function App() {
                     />
                   </div>
                 </button>
-              </div>
-            </div>
-          </div>
-
-          {/* MOBILE NAV PANEL — selalu di-render, animasi buka/tutup lewat grid-rows */}
-          <div
-            className={`lg:hidden grid transition-all duration-300 ease-in-out ${
-              mobileNavOpen
-                ? "grid-rows-[1fr] opacity-100"
-                : "grid-rows-[0fr] opacity-0"
-            }`}
-          >
-            <div className="overflow-hidden">
-              <div className="bg-nav border-t border-white/10">
-                <div className="px-4 py-3.5 flex items-center justify-center gap-6 bg-black/20 border-b border-white/10">
-                  <div className="flex items-center gap-1.5">
-                    <ShardIcon className="w-5 h-5 text-yellow-400" />
-                    <span className="text-sm font-bold text-white">
-                      {userData?.shards || 0}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <GemIcon className="w-5 h-5 text-yellow-400" />
-                    <span className="text-sm font-bold text-white">
-                      {userData?.gems || 0}
-                    </span>
-                  </div>
-                </div>
-
-                <nav className="flex flex-col">
-                  {[
-                    { key: "quests", label: "Quests" },
-                    { key: "heatmap", label: "Activity" },
-                    { key: "leaderboard", label: "Leaderboard" },
-                    { key: "inventory", label: "Inventory" },
-                    { key: "shop", label: "Shops" },
-                  ].map((tab) => (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(tab.key);
-                        setMobileNavOpen(false);
-                      }}
-                      className={`text-left px-4 py-3 text-sm font-bold transition-colors cursor-pointer ${
-                        activeTab === tab.key
-                          ? "border-highlight bg-white/20 text-white"
-                          : "border-transparent text-white/80 hover:bg-white/10"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </nav>
               </div>
             </div>
           </div>

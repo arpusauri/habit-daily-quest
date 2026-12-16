@@ -209,7 +209,7 @@ const Rankings = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser
             </button>
           </div>
 
-          <div className="flex flex-col lg:flex-row gap-8 items-start w-full">
+          <div className="flex flex-col lg:flex-row gap-3 lg:gap-8 items-start w-full">
             {/* KOLOM KIRI: Daftar Peringkat */}
             <div className="flex-1 w-full min-w-0">
               <div
@@ -330,7 +330,7 @@ const Rankings = ({ apiUrl, authFetch, onViewPlayer, refreshTrigger, currentUser
             </div>
 
             {/* KOLOM KANAN: Kartu Statistik Pribadi */}
-            <div className="w-full lg:w-[350px] shrink-0 bg-panel border border-line rounded-xl p-6 shadow-sm mt-[50px] lg:mt-[56px]">
+            <div className="w-full lg:w-[350px] shrink-0 bg-panel border border-line rounded-xl p-3 sm:p-6 shadow-sm lg:mt-[56px]">
               <h3 className="text-sm font-black text-copy mb-5 uppercase tracking-wider">
                 Your Standings
               </h3>

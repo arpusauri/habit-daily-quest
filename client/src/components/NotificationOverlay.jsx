@@ -1,8 +1,6 @@
-import React from "react";
-
 const NotificationOverlay = ({ notifications }) => {
   return (
-    <div className="fixed top-6 right-6 z-50 space-y-2 pointer-events-none">
+    <div className="fixed top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 sm:right-6 max-w-[calc(100vw-1.5rem)] z-50 space-y-2 pointer-events-none">
       {notifications.map((notification) => (
         <div
           key={notification.id}

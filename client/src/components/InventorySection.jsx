@@ -160,7 +160,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
         {/* ── CONTENT ── */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Top Bar: Title */}
-          <div className="border-b border-line px-6 pt-4 bg-board/50">
+          <div className="border-b border-line px-3 pt-2 sm:px-6 sm:pt-4 bg-board/50">
             <h2 className="text-xl font-black text-copy mb-3">
               Inventory ({userInventory.length})
             </h2>
@@ -195,7 +195,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
           </div>
 
           {/* Mobile Search + Rarity Filter */}
-          <div className="sm:hidden px-6 pt-4">
+          <div className="sm:hidden px-3 pt-2">
             <div className="relative mb-3">
               <input
                 type="text"
@@ -227,7 +227,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
           </div>
 
           {/* Item Grid */}
-          <div className="p-6 flex-1">
+          <div className="p-3 sm:p-6 flex-1">
             {visibleItems.length === 0 ? (
               <div className="py-16 text-center text-muted text-sm bg-board rounded-xl border border-line">
                 {searchQuery
@@ -235,7 +235,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
                   : "No items found in this category."}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 sm:gap-4">
                 {visibleItems.map((itemId) => {
                   const rank = getRank(itemId);
                   const extra = profileExtras(userData.profileOptions, itemId);
@@ -264,7 +264,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
                         <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-action" />
                       )}
 
-                      <div className="flex-1 flex flex-col items-center justify-center p-4 pt-8 text-center">
+                      <div className="flex-1 flex flex-col items-center justify-center p-2 pt-7 sm:p-4 sm:pt-8 text-center">
                         {activeTab === "THEMES" && (
                           <div data-game-theme={itemId} className="theme-sample mb-2 flex h-12 w-full max-w-36 flex-col gap-1 rounded border border-line p-1.5" aria-hidden="true">
                             <div className="h-2 rounded-sm bg-nav" />

@@ -265,7 +265,7 @@ const ShopSection = ({
         {/* ── CONTENT ── */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Top Bar: Tabs & Currency */}
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between border-b border-line px-6 pt-4 bg-board/50">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between border-b border-line px-3 pt-2 sm:px-6 sm:pt-4 bg-board/50">
             <div className="flex overflow-x-auto hide-scrollbar gap-6 -mb-[1px]">
               <button
                 onClick={() => {
@@ -294,9 +294,9 @@ const ShopSection = ({
           </div>
 
           {/* Item Grid Area */}
-          <div className="p-6 overflow-y-auto flex-1">
+          <div className="p-3 sm:p-6 overflow-y-auto flex-1">
             {/* MOBILE SEARCH */}
-            <div className="relative mb-6 sm:hidden">
+            <div className="relative mb-3 sm:hidden">
               <input
                 type="text"
                 placeholder="Search items..."
@@ -313,7 +313,7 @@ const ShopSection = ({
               </button>
             )}
             {activeTab === "cosmetics" && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 sm:gap-4">
                 {loading ? (
                   <div className="col-span-full py-16 text-center text-muted text-sm animate-pulse">
                     Loading items...
@@ -345,7 +345,7 @@ const ShopSection = ({
                           <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-fuchsia-500"></span>
                         )}
 
-                        <div className="flex-1 flex flex-col items-center justify-center p-4 mt-4">
+                        <div className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 mt-4">
                           <div className="text-4xl mb-3 drop-shadow-sm">
                             {ITEM_ICON[item.id]}
                           </div>
@@ -374,7 +374,7 @@ const ShopSection = ({
 
             {/* TAB: BOOSTERS / CONSUMABLES */}
             {activeTab === "boosters" && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4">
                 {filteredBoosters.length === 0 ? (
                   <div className="col-span-full py-16 text-center text-muted text-sm bg-board rounded-xl border border-line">
                     Item not found.
@@ -385,7 +385,7 @@ const ShopSection = ({
                       key={booster.id}
                       className={`bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${booster.borderColor}`}
                     >
-                      <div className="flex-1 flex flex-col items-center justify-center p-4 mt-2">
+                      <div className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 mt-2">
                         <div className="text-4xl mb-2 drop-shadow-sm">
                           {booster.icon}
                         </div>
