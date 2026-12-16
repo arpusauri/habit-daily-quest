@@ -1,4 +1,5 @@
-import { useState, useEffect, useEffectEvent, useRef, useCallback } from "react";
+import { useState, useEffect, useEffectEvent, useRef, useCallback, useReducer } from "react";
+import { questBoard } from "./questBoard";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -122,7 +123,7 @@ function App() {
     inventory: [],
   });
 
-  const [habits, setHabits] = useState([]);
+  const [{ habits }, setHabits] = useReducer(questBoard, { habits: [], deleted: new Set() });
   const [gachaPhase, setGachaPhase] = useState(null);
   const [gachaPreviewItems, setGachaPreviewItems] = useState(POOL_ITEMS);
   const [gachaResult, setGachaResult] = useState(null);
@@ -637,10 +638,18 @@ function App() {
   const deleteHabit = async (habitId) => {
     const response = await authFetch(`${API_URL}/api/habits/${habitId}`, { method: "DELETE" });
     const data = await response.json();
-    if (!response.ok || data.error || !Array.isArray(data.habits)) {
+    if (!response.ok || data.error || !Array.isArray(data.habits) ||
+        (data.deletedId != null && data.deletedId !== habitId) ||
+        data.habits.some(h => h.id === habitId)) {
       throw new Error(data.error || "Could not delete this quest.");
     }
-    setHabits(previous => previous.filter(habit => habit.id !== habitId));
+    setHabits({ type: "delete", id: habitId });
+    setActivityTrigger(n => n + 1);
+    const removed = habits.find(h => h.id === habitId);
+    if (removed && data.habits.some(h => h.name === removed.name && h.category === removed.category &&
+        h.weekdays.length === removed.weekdays.length && h.weekdays.every(day => removed.weekdays.includes(day)))) {
+      showWarning("One copy deleted", "Another matching quest is still in All quests.", 5000);
+    }
     updatePreview(data.boss);
   };
 

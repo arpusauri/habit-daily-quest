@@ -165,8 +165,8 @@ async function verify() {
     await db.exec("RESET ROLE");
   }
   const base=await startApi();
-  async function api(url,status=200,body,token="player-two"){
-    const r=await fetch(base+url,{method:url.endsWith("/schedule")?"PATCH":body?"POST":"GET",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  async function api(url,status=200,body,token="player-two",method=url.endsWith("/schedule")?"PATCH":body?"POST":"GET"){
+    const r=await fetch(base+url,{method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
     const data=await r.json();assert.equal(r.status,status,JSON.stringify([data,errors])); return data;
   }
   const post=(id,action,status=200)=>api("/api/achievements/"+id+"/"+action,status,{userId:3,gems:1000});
@@ -465,6 +465,28 @@ async function verifyActivity(api) {
   assert.deepEqual(board[3].weekdays,[1,2,3,4,5,6,7]);
   const weekday = await request("habits",200,{name:"Run",category:"Fitness",weekdays:[1]});
   assert.notEqual(weekday.habit.id,weekend.habit.id);
+  const removeWeekend = (token,status) => api("/api/habits/"+weekend.habit.id,status,undefined,token,"DELETE");
+  await removeWeekend("player-two",404);
+  const removed = await removeWeekend("seven",200);
+  assert.equal(removed.deletedId,weekend.habit.id);
+  await removeWeekend("seven",404);
+  await request("habits",200,{name:"Study again",category:"Study"});
+  const replacement = await request("habits",200,{name:"Swim",category:"Fitness",weekdays:[6,7]});
+  const refreshed = (await request("dashboard")).habits;
+  assert.deepEqual(refreshed.filter(h=>h.category==="Fitness").map(h=>h.id),
+    [weekday.habit.id,replacement.habit.id]);
+  assert.ok(!(await request("activity")).habits.some(h=>h.id===weekend.habit.id));
+  const recreated = await request("habits",200,{name:"Run",category:"Fitness",weekdays:[6,7]});
+  assert.equal(recreated.alreadyExists,false);
+  assert.notEqual(recreated.habit.id,weekend.habit.id);
+  const { questBoard } = await import("../../client/src/questBoard.js");
+  let state = { habits: weekday.habits, deleted: new Set() };
+  state = questBoard(state,{type:"delete",id:removed.deletedId});
+  state = questBoard(state,weekday.habits); // delayed board response
+  assert.ok(!state.habits.some(h=>h.id===removed.deletedId));
+  state = questBoard(state,list=>[...list,recreated.habit]);
+  assert.ok(state.habits.some(h=>h.id===recreated.habit.id));
+  console.log("PASS permanent deletion, stale response, and weekend quest recreation");
   console.log("PASS private activity, category validation, duplicate prevention, schedule changes, archive and streak records");
 }
 

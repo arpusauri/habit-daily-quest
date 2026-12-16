@@ -1262,22 +1262,32 @@ app.delete("/api/habits/:id", authenticateUser, async (req, res) => {
     return res.status(400).json({ error: "ID quest tidak valid." });
   }
 
+  const userId = req.userId;
+  const client = await pool.connect();
   try {
-    const userId = req.userId;
-
-    await pool.query("DELETE FROM habits WHERE id = $1 AND user_id = $2", [
-      habitId,
-      userId,
-    ]);
-    const updatedHabits = await pool.query(
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+    const { rows: [deleted] } = await client.query(
+      "DELETE FROM habits WHERE id=$1 AND user_id=$2 RETURNING id",
+      [habitId, userId],
+    );
+    if (!deleted) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Quest no longer exists." });
+    }
+    const updatedHabits = await client.query(
       "SELECT * FROM habits WHERE user_id = $1 AND NOT archived ORDER BY sort_order ASC, id ASC",
       [userId],
     );
-
-    res.json({ habits: updatedHabits.rows, boss: await weeklyBoss(pool, { id: req.userId }) });
+    const boss = await weeklyBoss(client, { id: userId });
+    await client.query("COMMIT");
+    res.json({ deletedId: deleted.id, habits: updatedHabits.rows, boss });
   } catch (err) {
+    await client.query("ROLLBACK");
     console.error(err.message);
     res.status(500).json({ error: "Server error deleting habit" });
+  } finally {
+    client.release();
   }
 });
 
