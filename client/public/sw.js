@@ -3,7 +3,7 @@ self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 self.addEventListener("push", event => {
   const { title, body, kind, tag } = event.data.json();
   event.waitUntil(self.registration.showNotification(title, {
-    body, tag: tag || kind, icon: "/pwa-192x192.png",
+    body, tag: tag || kind, icon: "/pwa-192x192.png?v=3",
   }));
 });
 
