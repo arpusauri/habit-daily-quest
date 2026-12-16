@@ -56,6 +56,11 @@ export function reportFor(index, range) {
       const { habit } = row;
       const schedule = habit.schedules.findLast(s => s.since <= day);
       const cleared = habit.completed.has(day);
+      // Flexible goals have a weekly denominator. Only actual clears belong on the calendar.
+      if (habit.weekly) {
+        if (cleared) entries.push({ habit, status: "Cleared" });
+        continue;
+      }
       if (!cleared && !schedule?.days.includes(dow)) continue;
       entries.push({ habit, status: cleared ? "Cleared" : day === index.today ? "Pending" : "Missed" });
       // A completion remains earned if the schedule was changed later that day.

@@ -423,7 +423,9 @@ function App() {
       playSound(victory ? "victory" : boss?.strike?.critical ? "critical" : "complete");
 
       const { earnedGems, earnedExp } = data.rewardInfo;
-      showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
+      const goal = data.habits.find(h => h.id === habitId)?.weekly;
+      showSuccess(goal?.met ? "Weekly goal complete!" : "Quest Complete!",
+        `+${earnedGems} Gems, +${earnedExp} XP` + (goal?.met ? ` · ${goal.streak} week streak` : ""), 3000);
       for (const bonus of data.user.questProgress?.bonuses ?? []) {
         if (general.focusMode && bonus.id !== "perfect") continue;
         showSuccess(bonus.name, `+${bonus.gems} bonus gems`, 4500);
@@ -577,9 +579,9 @@ function App() {
       ? { ...current, ...data, boss: { ...current.boss, claimed: true } } : current);
   };
 
-  const saveSchedule = async (id, weekdays, category, previous) => {
+  const saveSchedule = async (id, weekdays, category, previous, weeklyTarget) => {
     try {
-      const data = await questRequest(`habits/${id}/schedule`, "PATCH", { weekdays, category, previous });
+      const data = await questRequest(`habits/${id}/schedule`, "PATCH", { weekdays, category, previous, weeklyTarget });
       syncQuestBoard(data);
       return true;
     } catch (error) {
@@ -588,13 +590,13 @@ function App() {
     }
   };
 
-  const addHabit = async (weekdays, category) => {
+  const addHabit = async (weekdays, category, weeklyTarget) => {
     const name = newHabitName.trim();
     if (!name || creatingHabit) return false;
 
     setCreatingHabit(true);
     try {
-      const data = await questRequest("habits", "POST", { name, weekdays, category });
+      const data = await questRequest("habits", "POST", { name, weekdays, category, weeklyTarget });
       if (!data.habit?.id) throw new Error("Could not confirm the save.");
       syncQuestBoard(data);
       setNewHabitName("");
@@ -625,6 +627,7 @@ function App() {
     syncQuestBoard(data);
     const removed = habits.find(h => h.id === habitId);
     if (removed && data.habits.some(h => h.name === removed.name && h.category === removed.category &&
+        !!h.weekly === !!removed.weekly &&
         h.weekdays.length === removed.weekdays.length && h.weekdays.every(day => removed.weekdays.includes(day)))) {
       showWarning("One copy deleted", "Another matching quest is still in All quests.", 5000);
     }

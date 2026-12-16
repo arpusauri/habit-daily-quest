@@ -11,9 +11,9 @@ function bossInfo(index) {
 
 // Give an unequipped player room to miss a day. Count only weekly goals
 // reachable from the remaining schedule, without relying on streaks or crits.
-function targetHp(quests, days, paid) {
+function targetHp(quests, days, paid, activeDays = days) {
   const missions = Number(quests >= 10 && !paid.includes("quests")) +
-    Number(days >= 4 && !paid.includes("active")) + Number(days >= 3 && !paid.includes("days"));
+    Number(activeDays >= 4 && !paid.includes("active")) + Number(days >= 3 && !paid.includes("days"));
   return Math.ceil((10 * quests + 25 * days + 30 * missions) * 0.8);
 }
 
@@ -35,23 +35,30 @@ async function weeklyBoss(db, user, bonus, hit) {
     schedule AS (
       SELECT count(*)::int AS quests, count(DISTINCT d)::int AS days
       FROM habits CROSS JOIN LATERAL unnest(weekdays) AS d
-      WHERE user_id=$1 AND NOT archived AND d >= extract(isodow FROM CURRENT_DATE)
+      WHERE user_id=$1 AND NOT archived AND weekly_start IS NULL AND d >= extract(isodow FROM CURRENT_DATE)
+    ), flexible AS (
+      -- The first hit was recorded just before this query. Include it in the locked HP.
+      SELECT coalesce(sum(least(8-extract(isodow FROM CURRENT_DATE)::int,
+        g.target-cardinality(g.days)+CASE WHEN h.id=$2 THEN 1 ELSE 0 END)),0)::int AS extra
+      FROM habits h CROSS JOIN LATERAL weekly_goal(h.id,CURRENT_DATE) g
+      WHERE h.user_id=$1 AND NOT h.archived AND h.weekly_start IS NOT NULL
     )
     SELECT start_day::text AS week, (start_day+7)::timestamptz AS deadline,
       boss_index(start_day) AS boss, (start_day+7)::text AS next_week,
       b.hp, days, ARRAY(SELECT mission FROM quest_bonuses
         WHERE user_id=$1 AND period_start=start_day) AS paid,
-      COALESCE(b.damage,0) AS damage, b.claimed, quests
-    FROM calendar CROSS JOIN schedule LEFT JOIN weekly_boss b
-      ON b.user_id=$1 AND b.monday=start_day`, [user.id]);
+      COALESCE(b.damage,0) AS damage, b.claimed, quests+extra AS quests,
+      least(days+extra,8-extract(isodow FROM CURRENT_DATE)::int) AS active_days
+    FROM calendar CROSS JOIN schedule CROSS JOIN flexible LEFT JOIN weekly_boss b
+      ON b.user_id=$1 AND b.monday=start_day`, [user.id, hit?.habitId ?? null]);
   const { week, deadline, claimed } = state;
   // progress() has already inserted the bonuses from this hit.
   const paidBefore = state.paid.filter(id => !hit?.bonuses.some(b => b.id === id));
-  const hp = state.hp ?? targetHp(state.quests, state.days, paidBefore);
+  const hp = state.hp ?? targetHp(state.quests, state.days, paidBefore, state.active_days);
   let damage = Number(state.damage);
   let strike;
   if (hit && damage < hp) {
-    const base = 10 + (hit.streak % 7 === 0 ? 20 : 0) +
+    const base = 10 + (hit.streak > 0 && hit.streak % 7 === 0 ? 20 : 0) +
       hit.bonuses.reduce((sum, b) => sum + (b.id === "perfect" ? 25 : 30), 0);
     const critical = Math.random() < 0.1;
     const amount = Math.min(hp - damage, base * (critical ? 2 : 1) * (100 + bonus) / 100);

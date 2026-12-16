@@ -166,10 +166,13 @@ async function verify() {
   const activity=fs.readFileSync("server/migrations/20261215_activity.sql","utf8");
   await db.exec(activity);
   await db.exec(activity);
+  const weeklyGoals = fs.readFileSync("server/migrations/20261216_weekly_goals.sql","utf8");
+  await db.exec(weeklyGoals);
+  await db.exec(weeklyGoals);
   for(const role of ["anon","authenticated"]){
     await db.exec("SET ROLE "+role);
     await assert.rejects(db.query("SELECT * FROM friendships"),/permission denied/);
-    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members","habit_schedules","habit_completions"])
+    for(const table of ["friend_cheers","social_completions","coop_rewards","quest_parties","quest_party_members","habit_schedules","habit_completions","weekly_targets"])
       await assert.rejects(db.query("SELECT * FROM "+table),/permission denied/);
     await db.exec("RESET ROLE");
   }
@@ -420,6 +423,82 @@ async function verify() {
   await verifySocial(api);
   await verifyActivity(api);
   await verifyQuestRaces(api,base);
+  await verifyWeeklyGoals(api);
+}
+
+async function verifyWeeklyGoals(api) {
+  const request = (path,body,status=200) => api("/api/"+path,status,body,"seven");
+  const day = date => { gameTime = date+" 09:00:00+07"; };
+  day("2027-03-01");
+  await db.exec("UPDATE habits SET archived=true WHERE user_id=7");
+  const goal = {name:"Swim",category:"Fitness",weeklyTarget:3};
+  for (const weeklyTarget of [0,8,2.5,"2"]) await request("habits",{...goal,weeklyTarget},400);
+  const created = await request("habits",goal);
+  const id = created.habit.id;
+  const path = "habits/"+id;
+  const read = async () => (await request("dashboard")).habits.find(h=>h.id===id).weekly;
+  assert.equal(created.habit.weekly.target,3);
+  assert.equal(created.boss.hp,24);
+  assert.equal(created.questProgress.perfect.goal,0);
+  assert.equal((await request("habits",goal)).habit.id,id);
+  const {deliver} = require("../push");
+  await db.exec(`INSERT INTO quest_push(endpoint,user_id,keys,preferences)
+    VALUES ('weekly-test',7,'{}','{"daily":true}')`);
+  const sent = [];
+  const notify = () => deliver({query:(sql,args)=>query(sql.replace("EXTRACT(HOUR FROM CURRENT_TIMESTAMP)","9"),args)},
+    async ({endpoint})=>sent.push(endpoint));
+  await notify();
+  assert.deepEqual(sent,["weekly-test"]);
+  const first = await request(path+"/complete",{});
+  assert.equal(first.user.boss.hp,24);
+  assert.ok([10,20].includes(first.user.boss.damage));
+  assert.equal(first.user.questProgress.perfect.paid,false);
+  assert.equal(first.user.questProgress.weekly[0].count,1);
+  assert.equal(first.habits[0].streak,0);
+  await request(path+"/complete",{},400);
+  day("2027-03-03");
+  await request(path+"/complete",{});
+  await request(path+"/schedule",{weeklyTarget:8},400);
+  const edit = await request(path+"/schedule",{weeklyTarget:2,
+    previous:{category:"Fitness",weekdays:[1,2,3,4,5,6,7],weeklyTarget:3}});
+  assert.equal(edit.habit.weekly.target,3);
+  assert.equal(edit.habit.weekly.nextTarget,2);
+  day("2027-03-06");
+  await request(path+"/complete",{});
+  day("2027-03-07");
+  const met = await read();
+  assert.deepEqual(met.days,[1,3,6]);
+  assert.equal(met.streak,1);
+  await request(path+"/complete",{},409);
+  await notify();
+  assert.equal(sent.length,1);
+  day("2027-03-08");
+  assert.deepEqual((await read()).days,[]);
+  assert.equal((await read()).target,2);
+  assert.equal((await read()).streak,1);
+  await request(path+"/archive",{archived:true});
+  day("2027-03-17");
+  await request(path+"/archive",{archived:false});
+  await request(path+"/complete",{});
+  day("2027-03-18");
+  await request(path+"/complete",{});
+  assert.equal((await read()).streak,2);
+  day("2027-03-29");
+  const history = (await request("activity")).habits.find(h=>h.id===id).weekly;
+  assert.equal(history.streak,0);
+  assert.equal(history.best,2);
+  assert.equal(history.attempts,3);
+  assert.deepEqual(history.history.map(w=>w.status),["Met","Paused","Met","Missed","In progress"]);
+  const fixed = await request("habits",{name:"Swim",category:"Fitness"});
+  assert.notEqual(fixed.habit.id,id);
+  assert.equal(fixed.questProgress.perfect.goal,1);
+  const perfect = await request("habits/"+fixed.habit.id+"/complete",{});
+  assert.ok(perfect.user.questProgress.perfect.paid);
+  day("2027-04-04");
+  const late = await request("habits",{name:"Late start",weeklyTarget:7});
+  day("2027-04-05");
+  assert.equal((await request("dashboard")).habits.find(h=>h.id===late.habit.id).weekly.attempts,0);
+  console.log("PASS weekly targets, reminders, boss HP, Perfect Day, target edits, partial weeks and streak history");
 }
 
 async function verifyQuestRaces(api,base) {
@@ -623,7 +702,7 @@ async function verifySocial(api) {
   assert.equal((await party("cycle")).party.damage,10);
   assert.equal(peerState.feed[0].perfect,true);
   assert.ok(!JSON.stringify(peerState).includes("Private morning run"));
-  const peerHabit=(await api("/api/dashboard",200,undefined,"cycle")).habits[0];
+  const peerHabit=(await api("/api/habits",200,{name:"Weekly party quest",weeklyTarget:1},"cycle")).habit;
   await post("habits/"+peerHabit.id+"/complete",200,"cycle");
   const win=await state();
   assert.equal((await party()).party.damage,20);

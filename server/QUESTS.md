@@ -1,4 +1,18 @@
-# Quest board v1.2
+# Quest board v1.5
+
+## Flexible weekly goals
+
+After [v1.4 activity tracking](ACTIVITY.md), apply [20261216_weekly_goals.sql](migrations/20261216_weekly_goals.sql) using the database owner. Deploy the API and reminder workers before the client. Older servers interpret every-day availability as a fixed schedule, so drain old instances before enabling weekly goal creation. The migration is repeatable and existing quests retain their schedules. No new scheduler is required.
+
+In Quests, open Repeat → Weekly target and choose 1–7 days. A player can have one active weekly goal per name and category. A fixed schedule with the same name can coexist. The schedule editor changes the category immediately and the weekly target the following Monday. To change between fixed and weekly modes, archive the original quest and create a new one.
+
+The API accepts an integer `weeklyTarget` on creation and weekly schedule edits. The database calendar determines the Monday start and the distinct days cleared. Completed goals stop accepting clears and daily reminders until Monday. Existing daily reward tiers, activity, party contributions, achievement totals and weekly missions include every clear. Perfect Day and daily streaks use fixed schedules only. Boss HP estimates include the remaining weekly clears that fit before Monday. Reaching a target adds no extra payout.
+
+Activity → Statistics shows lifetime success rates and week-by-week results. Reaching the target credits the week immediately. An unfinished full week breaks the streak at the following Monday reset. A partial starting week or a week interrupted by archiving preserves the streak if unfinished. Daily streak shields are never spent on weekly goals.
+
+Run `node server/tests/achievements.cjs` from the repository root and `node --test tests/*.test.js` in the client directory. In staging, verify the same goal in two sessions, including simultaneous attempts on the final day, and check a subscribed device after reaching its target.
+
+## Quest board v1.2
 
 ## Weekly boss rollout
 

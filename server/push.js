@@ -52,6 +52,9 @@ async function deliver(pool, send = webPush.sendNotification.bind(webPush)) {
       AND (kind = 'weekly' OR EXISTS (
         SELECT 1 FROM habits h WHERE h.user_id = p.user_id AND NOT h.archived AND weekday = ANY(h.weekdays)
         AND h.completed_at::date IS DISTINCT FROM CURRENT_DATE
+        AND (h.weekly_start IS NULL OR EXISTS (
+          SELECT 1 FROM weekly_goal(h.id,CURRENT_DATE) WHERE cardinality(days)<target
+        ))
         AND (kind = 'daily' OR (h.streak > 0 AND EXISTS (
           ${missedQuests(false)}
           SELECT 1 FROM quests q JOIN users u ON u.id = q.user_id

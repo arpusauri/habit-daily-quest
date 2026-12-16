@@ -118,6 +118,29 @@ function Calendar({ index, days, selected, onSelect, colors }) {
   </div>;
 }
 
+function WeeklyHistory({ goal, archived }) {
+  return <div className="mt-3">
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      <span>Weeks met <b className="text-brand">{goal.successes}/{goal.attempts} · {rate(goal.successes, goal.attempts)}</b></span>
+      <span>{archived ? "Paused" : "Current"} streak <b>{goal.streak} wk</b></span>
+      <span>Best <b>{goal.best} wk</b></span>
+    </div>
+    <details className="mt-2 text-xs">
+      <summary className="cursor-pointer text-brand font-bold">Weekly history · All time</summary>
+      <ul className="mt-1 max-h-56 overflow-auto divide-y divide-line">
+        {goal.history.slice().reverse().map(row =>
+          <li key={row.week} className="py-2 flex justify-between flex-wrap gap-2">
+            <span>Week of {label(row.week, fullDate)}</span>
+            <span className={row.status === "Met" ? "text-brand font-bold" : "text-muted"}>
+              {row.count}/{row.target} · {row.status}
+            </span>
+          </li>)}
+      </ul>
+      <p className="text-muted">Unfinished partial weeks and paused weeks do not break a streak or count against your rate.</p>
+    </details>
+  </div>;
+}
+
 function Statistics({ rows, archiveHabit }) {
   const [filter,setFilter] = useState("All");
   const [busy,setBusy] = useState(false);
@@ -138,7 +161,7 @@ function Statistics({ rows, archiveHabit }) {
         {["All",...Object.keys(categories)].map(c => <option key={c} value={c}>{c === "All" ? "All categories" : c}</option>)}
       </select>
     </header>
-    <p className="text-xs text-muted mt-2">Rates cover the selected period. Streaks count scheduled completions. Archiving pauses the streak and keeps history.</p>
+    <p className="text-xs text-muted mt-2">Fixed schedules use the selected period. Weekly goals show all-time results. Archiving pauses the streak and keeps history.</p>
     {error && <p role="alert" className="text-danger text-sm mt-2">{error}</p>}
     {!visible.length && <p className="text-sm text-muted py-4">No matching habits.</p>}
     {[false,true].map(archived => {
@@ -156,6 +179,7 @@ function Statistics({ rows, archiveHabit }) {
                 <button className="text-xs px-3 py-2 font-bold text-brand border border-line rounded-sm hover:bg-tint cursor-pointer"
                   disabled={busy} onClick={() => toggle(habit)}>{archived ? "Restore" : "Archive"}</button>
               </div>
+              {habit.weekly ? <WeeklyHistory goal={habit.weekly} archived={archived} /> : <>
               <div className="flex items-center gap-3 my-2">
                 <div className="flex-1 rounded-full h-2 bg-sunken overflow-hidden">
                   <div className="h-full bg-action" style={{ width: due ? rate(done,due) : 0 }} />
@@ -163,6 +187,7 @@ function Statistics({ rows, archiveHabit }) {
                 <span className="text-xs font-bold tabular-nums">{due ? done + "/" + due + " · " + rate(done,due) : "No tracked days"}</span>
               </div>
               <p className="text-xs text-muted">{archived ? "Paused" : "Current"} streak {habit.streak} · Best {habit.best} · Last cleared {habit.clears.length ? label(habit.clears.at(-1),fullDate) : "—"}</p>
+              </>}
             </li>)}
         </ul>
       </div>;
@@ -229,7 +254,7 @@ export default function HabitHeatmap({ apiUrl, authFetch, archiveHabit, refreshT
       <Summary report={report} previous={previous} unit={mode} />
       <details className="text-xs text-muted">
         <summary className="cursor-pointer">{index.earliest ? "Tracking since " + label(index.earliest,fullDate) : "No schedule history yet"} · {index.zone}</summary>
-        <p className="mt-2 leading-relaxed">The rate counts recorded schedules through today, including pending quests. Cleared totals include older records. Comparisons use the same number of elapsed days where available.</p>
+        <p className="mt-2 leading-relaxed">The rate covers fixed schedules through today. Cleared totals include weekly goals and older records. Weekly success rates are in Statistics.</p>
       </details>
       {tab === "Overview" && <>
         <Bars days={report.days} onSelect={selectDay} />

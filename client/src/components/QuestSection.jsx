@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import QuestDialog from "./QuestDialog";
 import WeeklyBoss from "./WeeklyBoss";
 import PartyPanel from "./PartyPanel";
@@ -7,6 +7,7 @@ import StreakIcon from "../assets/icons/check.svg?react";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const everyDay = [1, 2, 3, 4, 5, 6, 7];
+const weeklyLabel = target => `${target} ${target === 1 ? "day" : "days"}/week`;
 const describe = days => days.length === 7 ? "Every day" : days.map(day => labels[day - 1]).join(" · ");
 
 function Weekdays({ days, onChange }) {
@@ -24,6 +25,47 @@ function Weekdays({ days, onChange }) {
       })}
     </div>
   );
+}
+
+function TargetPicker({ value, onChange, editing = false }) {
+  return <fieldset className="min-w-0 mt-2">
+    <legend className="text-xs font-bold mb-2">Days per week</legend>
+    <div className="grid grid-cols-7 gap-1">
+      {everyDay.map(n => <button key={n} type="button" aria-pressed={n === value}
+        onClick={() => onChange(n)}
+        className="rounded-sm py-2 text-xs font-bold cursor-pointer bg-sunken text-muted aria-pressed:bg-action aria-pressed:text-white">
+        {n}
+      </button>)}
+    </div>
+    <p className="text-xs text-muted mt-2">
+      {editing ? "Target changes start next Monday." : "Choose any days, Monday through Sunday. One clear per day."}
+    </p>
+  </fieldset>;
+}
+
+function WeeklyProgress({ goal, weekday }) {
+  const count = goal.days.length;
+  const left = goal.target - count;
+  const available = 8 - weekday - Number(goal.days.includes(weekday));
+  return <div className="w-full mt-3">
+    <div className="flex gap-3 items-center">
+      <progress aria-label="Weekly goal progress" max={goal.target} value={count}
+        className="flex-1 w-0 h-2 accent-[var(--action)]" />
+      <span className="text-xs font-black text-brand tabular-nums">{count}/{goal.target} {goal.target === 1 ? "day" : "days"}</span>
+    </div>
+    <div className="grid grid-cols-7 gap-1 mt-2">
+      {labels.map((label, i) => {
+        const cleared = goal.days.includes(i + 1);
+        return <span key={label} aria-current={i + 1 === weekday ? "date" : undefined}
+          className={`text-center rounded-sm border text-[10px] sm:text-xs font-bold py-1 aria-[current=date]:border-highlight
+            ${cleared ? "bg-action text-white border-action" : "bg-sunken text-muted border-transparent"}`}>
+          {label}{cleared && " ✓"}
+        </span>;
+      })}
+    </div>
+    {left > available && <p className="text-xs mt-2 text-muted">Too few days left to reach this target. Each clear still earns rewards.</p>}
+    {goal.nextTarget && <p className="text-xs mt-2 text-brand">From Monday · {weeklyLabel(goal.nextTarget)}</p>}
+  </div>;
 }
 
 function Missions({ progress }) {
@@ -140,10 +182,13 @@ const QuestSection = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("today");
   const [days, setDays] = useState(everyDay);
+  const [repeat, setRepeat] = useState("Every day");
+  const [target, setTarget] = useState(3);
+  const flexible = repeat === "Weekly target";
   const [category, setCategory] = useState("General");
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
-  const isDue = h => !progress || (h.weekdays ?? everyDay).includes(progress.weekday);
+  const isDue = h => !h.weekly && (!progress || (h.weekdays ?? everyDay).includes(progress.weekday));
 
   const handleDragStart = (e, habit) => {
     setDraggedHabit(habit);
@@ -164,7 +209,7 @@ const QuestSection = ({
     e.preventDefault();
     setDragOverIndex(null);
 
-    if (!draggedHabit || draggedHabit.id === targetHabit.id) {
+    if (!draggedHabit || draggedHabit.id === targetHabit.id || !!draggedHabit.weekly !== !!targetHabit.weekly) {
       setDraggedHabit(null);
       return;
     }
@@ -189,18 +234,21 @@ const QuestSection = ({
     setDragOverIndex(null);
   };
 
-  const filteredHabits = habits.filter((habit) => {
-    if (statusFilter !== "all" && !isDue(habit)) return false;
+  const visible = habits.filter((habit) => {
+    if (statusFilter !== "all" && !habit.weekly && !isDue(habit)) return false;
     if (
       searchQuery &&
       !habit.name.toLowerCase().includes(searchQuery.toLowerCase())
     )
       return false;
-    if (statusFilter === "active" && habit.is_completed) return false;
-    if (statusFilter === "completed" && !habit.is_completed) return false;
+    const cleared = habit.is_completed || habit.weekly?.met;
+    if (statusFilter === "active" && cleared) return false;
+    if (statusFilter === "completed" && !cleared) return false;
     return true;
   });
 
+  const weekly = visible.filter(h => h.weekly);
+  const filteredHabits = [...visible.filter(h => !h.weekly), ...weekly];
   const due = habits.filter(isDue);
   const activeCount = due.filter(h => !h.is_completed).length;
 
@@ -269,7 +317,7 @@ const QuestSection = ({
               </span>
               <span className="sm:ml-auto text-xs font-bold text-brand">
                 {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
-                  due.length ? `Perfect Day · ${due.length - activeCount}/${due.length} · +10 gems` : "Rest day"}
+                  due.length ? `Perfect Day · ${due.length - activeCount}/${due.length} · +10 gems` : "No fixed quests today"}
               </span>
               {hasExtras && (
                 <button type="button" aria-expanded={sidebar}
@@ -289,10 +337,13 @@ const QuestSection = ({
             <form
               onSubmit={async event => {
                 event.preventDefault();
-                if (!await addHabit(days, category)) return;
-                setStatusFilter(current => current === "all" || !isDue({ weekdays: days }) ? "all" : "today");
+                const schedule = repeat === "Specific days" ? days : everyDay;
+                if (!await addHabit(schedule, category, flexible ? target : null)) return;
+                setStatusFilter(current => current === "all" || !isDue({ weekdays: schedule }) ? "all" : "today");
                 setSearchQuery("");
                 setDays(everyDay);
+                setRepeat("Every day");
+                setTarget(3);
                 setCategory("General");
               }}
             >
@@ -314,8 +365,16 @@ const QuestSection = ({
                   {creatingHabit ? "Saving..." : "Add Quest"}
                 </button>
                 <details className="col-span-full w-full max-w-md">
-                  <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {describe(days)} · {category}</summary>
-                  <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>
+                  <summary className="text-xs font-semibold text-muted cursor-pointer">Repeat · {flexible ? weeklyLabel(target) : repeat === "Specific days" ? describe(days) : repeat} · {category}</summary>
+                  <div role="group" aria-label="Repeat mode" className="mt-3 grid grid-cols-3 gap-1">
+                    {["Every day", "Specific days", "Weekly target"].map(mode =>
+                      <button key={mode} type="button" aria-pressed={repeat === mode} onClick={() => setRepeat(mode)}
+                        className="rounded-sm px-1 py-2 text-xs font-bold bg-sunken text-muted cursor-pointer aria-pressed:bg-action aria-pressed:text-white">
+                        {mode}
+                      </button>)}
+                  </div>
+                  {repeat === "Specific days" && <div className="mt-2"><Weekdays days={days} onChange={setDays} /></div>}
+                  {flexible && <TargetPicker value={target} onChange={setTarget} />}
                   <CategoryPicker value={category} onChange={setCategory} />
                 </details>
               </fieldset>
@@ -335,21 +394,31 @@ const QuestSection = ({
                 </div>
               ) : (
                 filteredHabits.map((habit, index) => {
+                  const goal = habit.weekly;
+                  const finished = goal ? goal.met : habit.is_completed;
                   // Menentukan state background dan border item
                   let itemClasses;
                   if (draggedHabit?.id === habit.id) {
                     itemClasses = `opacity-50 bg-sunken border-line`;
                   } else if (dragOverIndex === index) {
                     itemClasses = `bg-tint border-l-highlight border-line`;
-                  } else if (habit.is_completed) {
+                  } else if (finished) {
                     itemClasses = `bg-board border-l-edge border-line`;
                   } else {
                     itemClasses = `bg-panel border-l-highlight border-line`;
                   }
 
                   return (
+                    <Fragment key={habit.id}>
+                    {habit === weekly[0] && (
+                      <header className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-line">
+                        <h3 className="text-sm font-black uppercase tracking-wide">
+                          Weekly goals <span className="text-brand">{weekly.filter(h => h.weekly.met).length}/{weekly.length}</span>
+                        </h3>
+                        <span className="text-xs text-muted">Resets Monday · {progress?.weekday === 7 ? "Last day" : `${8 - progress?.weekday} days left`}</span>
+                      </header>
+                    )}
                     <div
-                      key={habit.id}
                       draggable={!reordering && editing?.id !== habit.id}
                       onDragStart={(e) => handleDragStart(e, habit)}
                       onDragOver={(e) => handleDragOver(e, index)}
@@ -361,7 +430,7 @@ const QuestSection = ({
                       <div className="text-left flex-1 min-w-0">
                         <h3
                           className={`text-base font-semibold truncate ${
-                            habit.is_completed
+                            finished
                               ? `text-muted line-through`
                               : "text-copy"
                           }`}
@@ -369,7 +438,7 @@ const QuestSection = ({
                           {habit.name}
                         </h3>
                         <p
-                          className="text-xs font-bold mt-2 flex items-center gap-1 text-muted"
+                          className="text-xs font-bold mt-2 flex flex-wrap items-center gap-1 text-muted"
                         >
                           <span className="relative group inline-flex">
                             <StreakIcon className="w-3.5 h-3.5 cursor-help" />
@@ -377,7 +446,7 @@ const QuestSection = ({
                               Streak Counter
                             </span>
                           </span>
-                          {habit.streak}
+                          {goal ? `${goal.streak} ${goal.streak === 1 ? "week" : "weeks"}` : habit.streak}
                           {habit.category && habit.category !== "General" && <>
                             <span className={`ml-1 size-2 rounded-full shrink-0 ${categories[habit.category]}`} />
                             {habit.category}
@@ -388,14 +457,17 @@ const QuestSection = ({
                           aria-label={`Edit schedule for ${habit.name}`}
                           onClick={() => setEditing({
                             id: habit.id, days: habit.weekdays, category: habit.category,
-                            previous: { weekdays: habit.weekdays, category: habit.category },
+                            target: goal?.nextTarget ?? goal?.target,
+                            previous: { weekdays: habit.weekdays, category: habit.category, weeklyTarget: goal?.nextTarget ?? goal?.target },
                           })}>
-                          {describe(habit.weekdays ?? everyDay)}
+                          {goal ? `Any ${weeklyLabel(goal.target)} · Edit` : describe(habit.weekdays ?? everyDay)}
                         </button>
                       </div>
 
                       <div className="flex gap-1 sm:gap-2 items-center ml-1 sm:ml-4 shrink-0">
-                        {!isDue(habit) ? (
+                        {goal?.met ? (
+                          <span className="text-xs font-bold rounded-sm px-3 py-2 text-brand bg-tint">Goal met ✓</span>
+                        ) : !goal && !isDue(habit) ? (
                           <span className="text-xs font-semibold text-muted">Rest day</span>
                         ) : !habit.is_completed ? (
                           <button
@@ -410,7 +482,7 @@ const QuestSection = ({
                           <span
                             className="px-2 sm:px-4 py-2 text-xs font-black border rounded-sm bg-tint border-highlight/50 text-brand"
                           >
-                            Cleared!
+                            {goal ? "Cleared today" : "Cleared!"}
                           </span>
                         )}
 
@@ -425,22 +497,26 @@ const QuestSection = ({
                           ✕
                         </button>
                       </div>
+                      {goal && <WeeklyProgress goal={goal} weekday={progress.weekday} />}
                       {editing?.id === habit.id && (
                         <fieldset disabled={saving} className="min-w-0 w-full mt-4 border-t border-line pt-3">
-                          <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
+                          {goal
+                            ? <TargetPicker editing value={editing.target} onChange={target => setEditing({ ...editing, target })} />
+                            : <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />}
                           <CategoryPicker value={editing.category} onChange={next => setEditing({ ...editing, category: next })} />
                           <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
                             <button disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
                             <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
                               onClick={async () => {
                                 setSaving(true);
-                                if (await saveSchedule(habit.id, editing.days, editing.category, editing.previous)) setEditing(null);
+                                if (await saveSchedule(habit.id, editing.days, editing.category, editing.previous, editing.target)) setEditing(null);
                                 setSaving(false);
                               }}>Save schedule</button>
                           </div>
                         </fieldset>
                       )}
                     </div>
+                    </Fragment>
                   );
                 })
               )}

@@ -32,3 +32,6 @@ node_modules/
 
 # build logs
 npm-debug.log*
+
+# Local planning
+/ROADMAP.md

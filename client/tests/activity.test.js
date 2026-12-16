@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { indexActivity, reportFor, period, rate } from "../src/components/activity.js";
 
+test("flexible goals appear only on clear days and leave the daily rate unchanged", () => {
+  const index = indexActivity({today:"2027-03-07", totals:[{date:"2027-03-03",count:1}],
+    habits:[{weekly:{target:3},clears:["2027-03-03"],schedules:[{since:"2027-03-01",days:[1,2,3,4,5,6,7]}]}]});
+  const report = reportFor(index,period(index.today,"week"));
+  assert.equal(report.total,1);
+  assert.equal(report.due,0);
+  assert.deepEqual(report.days.flatMap(d=>d.entries.map(e=>e.status)),["Cleared"]);
+});
+
 test("calendar weeks start Monday and month navigation respects leap years", () => {
   assert.deepEqual(period("2027-01-03","week"),{ start:"2026-12-28", end:"2027-01-03" });
   assert.deepEqual(period("2024-03-31","month",-1),{ start:"2024-02-01", end:"2024-02-29" });

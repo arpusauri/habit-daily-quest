@@ -1,3 +1,4 @@
+const { attachWeeklyGoals } = require("./weeklyGoals");
 const categories = new Set(["General", "Health", "Study", "Work", "Fitness", "Personal"]);
 
 // One snapshot per game day. Empty weekdays mark the beginning of an archive.
@@ -14,7 +15,7 @@ async function readActivity(db, player) {
           'count',COALESCE(completed_count,0)) ORDER BY activity_date)
         FROM daily_activity WHERE user_id=($1::int)::text AND activity_date<=CURRENT_DATE),'[]') AS totals,
       COALESCE((SELECT json_agg(json_build_object(
-        'id',h.id,'name',h.name,'category',h.category,'archived',h.archived,
+        'id',h.id,'weekly_start',h.weekly_start,'name',h.name,'category',h.category,'archived',h.archived,
         'streak',coalesce(h.streak,0),'best',greatest(h.best_streak,h.streak),
         'schedules',COALESCE((SELECT json_agg(json_build_object('since',since::text,
           'days',weekdays) ORDER BY since) FROM habit_schedules WHERE habit_id=h.id),'[]'),
@@ -22,6 +23,7 @@ async function readActivity(db, player) {
           FROM habit_completions WHERE habit_id=h.id AND game_day<=CURRENT_DATE),'[]')
       ) ORDER BY h.archived,h.sort_order,h.id) FROM habits h WHERE h.user_id=$1),'[]') AS habits`,
     [player]);
+  await attachWeeklyGoals(db, report.habits, true);
   return report;
 }
 

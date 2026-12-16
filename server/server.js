@@ -6,6 +6,7 @@ const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
 const { profileOptions, saveProfile } = require("./profile");
+const { validTarget, setTarget, attachWeeklyGoals } = require("./weeklyGoals");
 const { allDays, validDays, missedQuests, progress } = require("./quests");
 const { setupPush } = require("./push");
 const { setupFriends } = require("./friends");
@@ -687,7 +688,7 @@ async function activeHabits(client, userId) {
   const { rows } = await client.query(
     "SELECT * FROM habits WHERE user_id=$1 AND NOT archived ORDER BY sort_order, id", [userId],
   );
-  return rows;
+  return attachWeeklyGoals(client, rows);
 }
 
 // Read the whole board while the mutation still holds the player lock.
@@ -826,8 +827,10 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
 
     const habitCheck = await client.query(
       `SELECT CURRENT_DATE::text AS game_day, completed_at::date = CURRENT_DATE AS completed_today,
-              EXTRACT(ISODOW FROM CURRENT_DATE)::int = ANY(weekdays) AS due
-       FROM habits WHERE id = $1 AND user_id = $2 AND NOT archived FOR UPDATE`,
+              EXTRACT(ISODOW FROM CURRENT_DATE)::int = ANY(weekdays) AS due,
+              weekly_start IS NOT NULL AS flexible,
+              (SELECT cardinality(days)>=target FROM weekly_goal(h.id,CURRENT_DATE)) AS met
+       FROM habits h WHERE id = $1 AND user_id = $2 AND NOT archived FOR UPDATE`,
       [habitId, userId],
     );
     if (habitCheck.rows.length === 0) {
@@ -837,6 +840,11 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     if (req.body?.gameDay && req.body.gameDay !== habitCheck.rows[0].game_day) {
       await client.query("ROLLBACK");
       return res.status(409).json({ error: "The day changed. Check today's quests and try again." });
+    }
+    const { flexible, met } = habitCheck.rows[0];
+    if (flexible && met !== false) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Weekly goal already met. Come back Monday." });
     }
     if (!habitCheck.rows[0].due) {
       await client.query("ROLLBACK");
@@ -881,15 +889,15 @@ app.post("/api/habits/:id/complete", authenticateUser, async (req, res) => {
     const completed = await client.query(
       `UPDATE habits
        SET is_completed = true, completed_at = CURRENT_TIMESTAMP,
-           best_streak = greatest(best_streak,COALESCE(streak,0)+1),
-           streak = COALESCE(streak, 0) + 1
+           best_streak = CASE WHEN weekly_start IS NULL THEN greatest(best_streak,COALESCE(streak,0)+1) ELSE best_streak END,
+           streak = CASE WHEN weekly_start IS NULL THEN COALESCE(streak, 0) + 1 ELSE 0 END
        WHERE id = $1 AND user_id = $2 RETURNING streak`,
       [habitId, userId],
     );
 
-    const questProgress = await progress(client, userId, true);
+    const questProgress = await progress(client, userId, true, !flexible);
     const boss = await weeklyBoss(client, user, equipmentBonus(user), {
-      streak: completed.rows[0].streak, bonuses: questProgress.bonuses,
+      habitId: Number(habitId), streak: completed.rows[0].streak, bonuses: questProgress.bonuses,
     });
     const stats = (await client.query("SELECT * FROM boss_stats($1)", [userId])).rows[0];
     gems += earnedGems + questProgress.bonuses.reduce((sum, bonus) => sum + bonus.gems, 0);
@@ -1114,11 +1122,11 @@ app.get("/api/players/:id/showcase", authenticateUser, async (req, res) => {
 });
 
 // Called with the player locked, including when two devices edit at once.
-async function matchingQuest(client, userId, name, category, days, exceptId = null) {
+async function matchingQuest(client, userId, name, category, days, exceptId = null, flexible = false) {
   const { rows } = await client.query(
     `SELECT * FROM habits WHERE user_id=$1 AND NOT archived AND name=$2 AND category=$3
-     AND weekdays @> $4::int[] AND weekdays <@ $4::int[] AND id IS DISTINCT FROM $5::int
-     ORDER BY id LIMIT 1`, [userId, name, category, days, exceptId],
+     AND (weekly_start IS NOT NULL)=$6 AND weekdays @> $4::int[] AND weekdays <@ $4::int[] AND id IS DISTINCT FROM $5::int
+     ORDER BY id LIMIT 1`, [userId, name, category, days, exceptId, flexible],
   );
   return rows[0];
 }
@@ -1141,7 +1149,7 @@ app.post("/api/habits/:id/archive", authenticateUser, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(404).json({error:"Quest unavailable or already updated."});
     }
-    if (!archived && await matchingQuest(client, req.userId, habit.name, habit.category, habit.weekdays, habit.id)) {
+    if (!archived && await matchingQuest(client, req.userId, habit.name, habit.category, habit.weekdays, habit.id, !!habit.weekly_start)) {
       await client.query("ROLLBACK");
       return res.status(409).json({ error: "An identical quest is already active." });
     }
@@ -1159,12 +1167,13 @@ app.post("/api/habits/:id/archive", authenticateUser, async (req, res) => {
 });
 
 app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
-  const days = req.body?.weekdays;
+  const target = req.body?.weeklyTarget;
+  const days = target != null ? allDays : req.body?.weekdays;
   const category = req.body?.category;
   if (category !== undefined && !categories.has(category)) {
     return res.status(400).json({error:"Invalid category."});
   }
-  if (!isGameId(req.params.id) || !validDays(days)) {
+  if (!isGameId(req.params.id) || !validDays(days) || (target != null && !validTarget(target))) {
     return res.status(400).json({ error: "Choose at least one valid weekday." });
   }
   const client = await pool.connect();
@@ -1172,17 +1181,23 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
     await client.query("BEGIN");
     await refreshQuestDay(client, req.userId);
     const previous = req.body.previous;
-    if (previous !== undefined) {
-      const { rows: [current] } = await client.query(
-        "SELECT weekdays, category FROM habits WHERE user_id=$1 AND id=$2 AND NOT archived",
-        [req.userId, req.params.id],
-      );
-      if (!current || previous?.category !== current.category || !validDays(previous.weekdays) ||
-          previous.weekdays.length !== current.weekdays.length ||
-          current.weekdays.some(day => !previous.weekdays.includes(day))) {
-        await client.query("ROLLBACK");
-        return res.status(409).json({ error: "Quest changed. Reopen the schedule before saving." });
-      }
+    const { rows: [current] } = await client.query(
+      `SELECT weekdays, category, weekly_start,
+          (SELECT target FROM weekly_goal(h.id,CURRENT_DATE+7)) AS planned
+       FROM habits h WHERE user_id=$1 AND id=$2 AND NOT archived`,
+      [req.userId, req.params.id],
+    );
+    if (!current) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Quest not found." });
+    }
+    if (!!current.weekly_start !== (target != null) || (previous !== undefined &&
+        (previous?.category !== current.category || !validDays(previous.weekdays) ||
+         (previous.weeklyTarget ?? null) !== current.planned ||
+         previous.weekdays.length !== current.weekdays.length ||
+         current.weekdays.some(day => !previous.weekdays.includes(day))))) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Quest changed. Reopen the schedule before saving." });
     }
     const result = await client.query(
       "UPDATE habits SET weekdays=$1,category=coalesce($4,category) WHERE user_id=$2 AND id=$3 AND NOT archived RETURNING *",
@@ -1193,14 +1208,15 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Quest not found." });
     }
-    if (await matchingQuest(client, req.userId, habit.name, habit.category, days, habit.id)) {
+    if (await matchingQuest(client, req.userId, habit.name, habit.category, days, habit.id, !!habit.weekly_start)) {
       await client.query("ROLLBACK");
       return res.status(409).json({ error: "An identical quest is already active." });
     }
+    if (target != null) await setTarget(client, habit.id, target, true);
     await recordSchedule(client, habit);
     const board = await boardSnapshot(client, req.userId);
     await client.query("COMMIT");
-    res.json({ habit, ...board });
+    res.json({ habit: board.habits.find(h => h.id === habit.id), ...board });
   } catch (error) {
     await client.query("ROLLBACK");
     console.error(error.message);
@@ -1211,7 +1227,11 @@ app.patch("/api/habits/:id/schedule", authenticateUser, async (req, res) => {
 });
 
 app.post("/api/habits", authenticateUser, async (req, res) => {
-  const { name, weekdays = allDays, category = "General" } = req.body ?? {};
+  const { name, weeklyTarget = null, category = "General" } = req.body ?? {};
+  if (weeklyTarget !== null && !validTarget(weeklyTarget)) {
+    return res.status(400).json({ error: "Choose a weekly goal of 1 to 7 days." });
+  }
+  const weekdays = weeklyTarget !== null || req.body?.weekdays === undefined ? allDays : req.body.weekdays;
   if (!categories.has(category)) return res.status(400).json({error:"Invalid category."});
   if (!validDays(weekdays)) return res.status(400).json({ error: "Invalid schedule." });
   const userId = req.userId;
@@ -1230,22 +1250,23 @@ app.post("/api/habits", authenticateUser, async (req, res) => {
   try {
     await client.query("BEGIN");
     await refreshQuestDay(client, userId);
-    const existing = await matchingQuest(client, userId, name.trim(), category, weekdays);
+    const existing = await matchingQuest(client, userId, name.trim(), category, weekdays, null, weeklyTarget !== null);
     let habit = existing;
     if (!habit) {
       const inserted = await client.query(
-        `INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category)
+        `INSERT INTO habits (user_id,name,is_completed,streak,sort_order,weekdays,category,weekly_start)
          VALUES ($1,$2,false,0,
            (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM habits WHERE user_id=$1),
-           $3,$4) RETURNING *`,
-        [userId, name.trim(), weekdays, category],
+           $3,$4,CASE WHEN $5::boolean THEN CURRENT_DATE END) RETURNING *`,
+        [userId, name.trim(), weekdays, category, weeklyTarget !== null],
       );
       habit = inserted.rows[0];
+      if (weeklyTarget !== null) await setTarget(client, habit.id, weeklyTarget, false);
       await recordSchedule(client, habit);
     }
     const board = await boardSnapshot(client, userId);
     await client.query("COMMIT");
-    res.json({ habit, alreadyExists: !!existing, ...board });
+    res.json({ habit: board.habits.find(h => h.id === habit.id), alreadyExists: !!existing, ...board });
   } catch (err) {
     await client.query("ROLLBACK");
     console.error(err.message);

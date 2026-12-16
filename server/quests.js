@@ -20,7 +20,7 @@ function missedQuests(playerOnly) {
         (LEFT(u.last_reset, 7) || '-01')::date + (RIGHT(u.last_reset, 2)::int - 1)
       END
     )) d(offset_days)
-    WHERE NOT h.archived AND h.streak > 0 AND h.completed_at IS NOT NULL
+    WHERE NOT h.archived AND h.weekly_start IS NULL AND h.streak > 0 AND h.completed_at IS NOT NULL
       ${playerOnly ? "AND u.id = $1" : ""}
       AND EXTRACT(ISODOW FROM CURRENT_DATE - d.offset_days)::int = ANY(h.weekdays)
   ), quests AS (
@@ -31,15 +31,15 @@ function missedQuests(playerOnly) {
   )`;
 }
 
-async function progress(db, userId, award = false) {
+async function progress(db, userId, award = false, allowPerfect = true) {
   const { rows: [stats] } = await db.query(`
     WITH calendar AS (
       SELECT CURRENT_DATE AS today, EXTRACT(ISODOW FROM CURRENT_DATE)::int AS weekday,
              date_trunc('week', CURRENT_DATE)::date AS monday
     )
     SELECT weekday, today::text, monday::text, current_setting('TimeZone') AS zone,
-      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekday = ANY(weekdays)) AS due,
-      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekday = ANY(weekdays)
+      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekly_start IS NULL AND weekday = ANY(weekdays)) AS due,
+      (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekly_start IS NULL AND weekday = ANY(weekdays)
         AND completed_at::date = today) AS done,
       (SELECT COALESCE(sum(completed_count),0)::int FROM daily_activity
         WHERE user_id = ($1::int)::text AND activity_date BETWEEN monday AND today) AS total,
@@ -53,7 +53,7 @@ async function progress(db, userId, award = false) {
 
   const { weekday, today, monday, zone, due, done, paid } = stats;
   const perfect = { id: "perfect", name: "Perfect Day", count: done, goal: due, gems: 10 };
-  const earnedToday = award && due > 0 && done === due && !paid.includes("perfect");
+  const earnedToday = award && allowPerfect && due > 0 && done === due && !paid.includes("perfect");
   const weekly = [
     { id: "quests", name: "Clear 10 quests", count: stats.total, goal: 10, gems: 30 },
     { id: "active", name: "Play on 4 days", count: stats.active, goal: 4, gems: 25 },
@@ -62,7 +62,7 @@ async function progress(db, userId, award = false) {
   const bonuses = [];
   for (const mission of [perfect, ...weekly]) {
     mission.paid = paid.includes(mission.id);
-    if (!award || mission.paid || !mission.goal || mission.count < mission.goal) continue;
+    if (!award || (mission === perfect && !allowPerfect) || mission.paid || !mission.goal || mission.count < mission.goal) continue;
     const result = await db.query(
       "INSERT INTO quest_bonuses (user_id, period_start, mission) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING mission",
       [userId, mission === perfect ? today : monday, mission.id],
