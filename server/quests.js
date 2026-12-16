@@ -1,3 +1,4 @@
+const { monthlyProgress } = require("./monthly");
 const allDays = [1, 2, 3, 4, 5, 6, 7];
 function validDays(days) {
   return Array.isArray(days) && days.length > 0 && days.length <= 7 &&
@@ -35,9 +36,16 @@ async function progress(db, userId, award = false, allowPerfect = true) {
   const { rows: [stats] } = await db.query(`
     WITH calendar AS (
       SELECT CURRENT_DATE AS today, EXTRACT(ISODOW FROM CURRENT_DATE)::int AS weekday,
-             date_trunc('week', CURRENT_DATE)::date AS monday
+             date_trunc('week', CURRENT_DATE)::date AS monday,
+             date_trunc('month', CURRENT_DATE)::date AS month_start
     )
     SELECT weekday, today::text, monday::text, current_setting('TimeZone') AS zone,
+      (month_start + interval '1 month')::date::text AS resets,
+      ARRAY(SELECT DISTINCT extract(day FROM activity_date)::int FROM daily_activity
+        WHERE user_id = ($1::int)::text AND completed_count > 0
+          AND activity_date BETWEEN month_start AND today ORDER BY 1) AS active_dates,
+      ARRAY(SELECT period_start::text FROM quest_bonuses
+        WHERE user_id=$1 AND mission='consistency') AS claim_dates,
       (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekly_start IS NULL AND weekday = ANY(weekdays)) AS due,
       (SELECT count(*)::int FROM habits WHERE user_id = $1 AND NOT archived AND weekly_start IS NULL AND weekday = ANY(weekdays)
         AND completed_at::date = today) AS done,
@@ -70,7 +78,7 @@ async function progress(db, userId, award = false, allowPerfect = true) {
     mission.paid = true;
     if (result.rows.length) bonuses.push(mission);
   }
-  return { today, weekday, zone, perfect, weekly, bonuses };
+  return { today, weekday, zone, perfect, weekly, bonuses, monthly: monthlyProgress(stats) };
 }
 
 module.exports = { validDays, allDays, missedQuests, progress };

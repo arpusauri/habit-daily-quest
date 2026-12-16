@@ -1,5 +1,6 @@
 import { useState, useEffect, useEffectEvent, useRef, useCallback, useReducer, useMemo } from "react";
 import { questBoard, createQuestQueue } from "./questBoard";
+import { applyMonthlyClaim } from "./components/monthly";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -382,8 +383,8 @@ function App() {
         method, signal, headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await response.json();
-      if (!response.ok || data.error) throw new Error(data.error || "Quest update failed.");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data || data.error) throw new Error(data?.error || "Quest update failed. Check that the API is up to date.");
       return data;
     } catch (error) {
       // A lost response may still have committed. Reconcile before the next action.
@@ -564,6 +565,11 @@ function App() {
       boss: data.boss ?? current.boss,
     });
     setActivityTrigger(n => n + 1);
+  };
+
+  const claimMonthly = async month => {
+    const receipt = await questRequest(`monthly/${month}/claim`, "POST");
+    setUserData(current => applyMonthlyClaim(current, receipt));
   };
 
   const claimBoss = async () => {
@@ -908,6 +914,7 @@ function App() {
                   onSocialGems: syncSocialGems, refreshTrigger: activityTrigger }}
                 player={userData}
                 claimBoss={claimBoss}
+                claimMonthly={claimMonthly}
                 progress={userData.questProgress}
                 saveQuest={saveQuest}
                 loadReminderStatus={loadReminderStatus}

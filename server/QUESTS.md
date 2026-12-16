@@ -1,4 +1,18 @@
-# Quest board v1.6.1
+# Quest board v1.8.0
+
+## Monthly challenge
+
+Deploy the API before the client and restart any local API process. Existing v1.7 installations already have the required [quest bonuses](migrations/20261215_quests.sql) and [profile storage](migrations/20261215_profile_customization.sql). No new migration or scheduled job is required.
+
+Open **Quests → Adventure → Monthly challenge** outside Focus Mode. Consistency counts each game date with a positive daily activity total once, including earlier days this month and clears in Focus Mode. The server uses its database calendar for both progress and the first-of-month reset. Finish 15 different days and claim before the month ends. Extra clears do not award additional challenges, currency or boss damage.
+
+The dashboard and quest responses include `questProgress.monthly`. Authenticated `POST /api/monthly/YYYY-MM/claim` checks the current month and activity in the same statement that records a `consistency` bonus on the first date of the month. The existing player, period and mission key prevents duplicate rewards. Expired, incomplete and duplicate claims return HTTP 409.
+
+Each calendar month unlocks one seasonal skin. The same skin returns annually. Preserve the mapping in [monthly.js](monthly.js) and historical consistency rows because those records establish ownership. Claiming leaves the current companion unchanged. Equip the reward in the challenge dialog or select the matching species in the companion picker. Hiding or changing companions retains ownership. Public profiles show the equipped companion without the activity calendar or collection.
+
+Run `node server/tests/achievements.cjs` from the repository root for rollover, leap day, duplicate claim and ownership checks. In staging, test two clients claiming at once and confirm that exactly one succeeds.
+
+## v1.6.1
 
 ## Smart reminders
 

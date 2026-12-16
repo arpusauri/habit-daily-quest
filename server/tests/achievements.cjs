@@ -460,6 +460,69 @@ async function verify() {
   await verifyStarterQuests(api,starters);
   await verifyQuestEditor(api);
   await verifySmartReminders(api);
+  await verifyMonthly(api,base);
+}
+
+async function verifyMonthly(api,base) {
+  const request = (path,body,status=200) => api("/api/"+path,status,body,"new-player");
+  const dashboard = async () => (await request("dashboard")).user;
+  const url = "monthly/2027-12/claim";
+  const skin = {species:"sprig",name:"Snow",skin:"frostleaf"};
+  gameTime="2027-12-16 23:59:00+07";
+  await db.exec(`INSERT INTO daily_activity (user_id,activity_date,completed_count)
+    SELECT '14', DATE '2027-12-01'+d, 8 FROM generate_series(0,13) d;
+    INSERT INTO daily_activity (user_id,activity_date,completed_count) VALUES
+      ('14','2027-12-15',0),('14','2027-12-17',5),('2','2027-12-15',10)`);
+  const initial=(await dashboard()).questProgress.monthly;
+  assert.equal(initial.activeDays.length,14);
+  assert.equal(initial.reward.id,"frostleaf");
+  assert.equal(initial.resets,"2028-01-01");
+  await api("/api/"+url,401,{},"invalid");
+  await request("monthly/2027-13/claim",{},400);
+  await request(url,{days:15,userId:2},409);
+  await request("companion",skin,403);
+  const clear = async name => {
+    const {habit}=await request("habits",{name});
+    return (await request("habits/"+habit.id+"/complete",{})).user.questProgress.monthly;
+  };
+  const ready=await clear("Monthly pilot");
+  assert.equal(ready.activeDays.length,15);
+  assert.equal(ready.activeDays.at(-1),16);
+  assert.deepEqual(await clear("Second clear today"),ready);
+  const before=await dashboard();
+  const claims=await Promise.all([1,2].map(()=>fetch(base+"/api/"+url,{
+    method:"POST",headers:{Authorization:"Bearer new-player"},
+  })));
+  assert.deepEqual(claims.map(c=>c.status).sort(),[200,409]);
+  await request(url,{},409);
+  const after=await dashboard();
+  assert.equal(after.questProgress.monthly.claimed,true);
+  assert.deepEqual(after.questProgress.monthly.skins,[ready.reward]);
+  for(const key of ["gems","exp","level","shards","boss","inventory"]) assert.deepEqual(after[key],before[key]);
+  await request("companion",{...skin,species:"ember"},403);
+  await api("/api/companion",403,skin);
+  await request("companion",skin);
+  const view=(await api("/api/players/14/showcase")).player;
+  assert.deepEqual(view.profile.companion,skin);
+  assert.ok(!view.questProgress);
+  gameTime="2028-01-01 00:00:01+07";
+  const reset=(await dashboard()).questProgress.monthly;
+  assert.deepEqual(reset.activeDays,[]);
+  assert.equal(reset.claimed,false);
+  assert.equal(reset.reward.id,"polar");
+  assert.deepEqual(reset.skins,[ready.reward]);
+  await request("companion",{species:null});
+  await request("companion",skin);
+  await request(url,{},409);
+  gameTime="2028-02-29 12:00:00+07";
+  await db.exec(`INSERT INTO daily_activity(user_id,activity_date,completed_count)
+    SELECT '14', DATE '2028-02-29'-d, 1 FROM generate_series(0,14) d`);
+  const leap=(await dashboard()).questProgress.monthly;
+  assert.equal(leap.resets,"2028-03-01");
+  assert.equal(leap.activeDays.at(-1),29);
+  await request("monthly/2028-02/claim",{skin:"storm"});
+  assert.deepEqual((await dashboard()).questProgress.monthly.skins.map(s=>s.id),["rose","frostleaf"]);
+  console.log("PASS monthly activity, concurrent claims, skin ownership, year rollover and leap day");
 }
 
 async function verifySmartReminders(api) {

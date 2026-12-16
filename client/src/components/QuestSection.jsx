@@ -4,6 +4,7 @@ import QuestEditor, { QuestOptions } from "./QuestEditor";
 import WeeklyBoss from "./WeeklyBoss";
 import PartyPanel from "./PartyPanel";
 import Companion from "./Companion";
+import MonthlyChallenge from "./MonthlyChallenge";
 import { categories } from "./categories";
 import StreakIcon from "../assets/icons/check.svg?react";
 
@@ -114,6 +115,7 @@ const QuestSection = ({
   partyProps,
   player,
   claimBoss,
+  claimMonthly,
   saveCompanion,
   habits,
   progress,
@@ -214,7 +216,7 @@ const QuestSection = ({
   const completedToday = due.filter(h => h.is_completed).length;
 
   const missions = showWeekly && progress?.weekly;
-  const hasExtras = !focusMode && (player.boss || missions || partyProps);
+  const hasExtras = !focusMode && (player.boss || missions || partyProps || progress?.monthly);
   const sidebar = hasExtras && !collapsed;
 
   return (
@@ -511,6 +513,9 @@ const QuestSection = ({
                 </QuestDialog>
               )}
             </>}
+            {progress?.monthly && <MonthlyChallenge key={progress.monthly.month}
+              monthly={progress.monthly} today={progress.today} companion={player.profile?.companion}
+              onClaim={claimMonthly} onEquip={saveCompanion} />}
             {partyProps && <PartyPanel key={player.id} {...partyProps} />}
           </aside>
         )}

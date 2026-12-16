@@ -6,6 +6,7 @@ const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
 const { profileOptions, saveProfile } = require("./profile");
+const { claimMonthly, ownsSkin } = require("./monthly");
 const { validTarget, setTarget, attachWeeklyGoals } = require("./weeklyGoals");
 const { allDays, validDays, missedQuests, progress } = require("./quests");
 const { setupPush } = require("./push");
@@ -619,14 +620,31 @@ async function recordAchievements(client, userId) {
   return result.rows;
 }
 
+app.post("/api/monthly/:month/claim", authenticateUser, async (req, res) => {
+  const { month } = req.params;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return res.status(400).json({ error: "Invalid challenge month." });
+  }
+  if (!await claimMonthly(pool, req.userId, month)) {
+    return res.status(409).json({ error: "This monthly reward is unavailable or already claimed." });
+  }
+  res.json({ id: req.userId, month });
+});
+
 app.post("/api/companion", authenticateUser, async (req, res) => {
-  const { species, name = "" } = req.body ?? {};
+  const { species, name = "", skin = null } = req.body ?? {};
   if ((species !== null && !["sprig", "ember", "ripple"].includes(species)) ||
       typeof name !== "string" || Array.from(name.trim()).length > 20 ||
       /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(name)) {
     return res.status(400).json({ error: "Choose a companion and use up to 20 characters for its name." });
   }
   const companion = species === null ? null : { species, name: name.trim() };
+  if (skin !== null) {
+    if (!companion || !await ownsSkin(pool, req.userId, species, skin)) {
+      return res.status(403).json({ error: "Choose a skin you own for this companion." });
+    }
+    companion.skin = skin;
+  }
   const result = await pool.query(
     `UPDATE users SET profile = CASE WHEN $2::jsonb IS NULL THEN profile - 'companion'
        ELSE jsonb_set(profile, '{companion}', $2::jsonb) END
