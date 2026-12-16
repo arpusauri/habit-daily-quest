@@ -93,8 +93,17 @@ function query(sql,params) {
 }
 function startApi() {
   class Pool{
+    // PGlite has one connection. Keep each transaction on it until release.
+    available = Promise.resolve();
     query(sql,params){ return query(sql,params); }
-    connect(callback){ if(callback) return callback(null,null,()=>{}); return Promise.resolve({query, release(){}}); }
+    async connect(callback){
+      if(callback) return callback(null,null,()=>{});
+      const turn = this.available;
+      let release;
+      this.available = new Promise(resolve => { release = resolve; });
+      await turn;
+      return {query, release};
+    }
   }
   const moduleRef={exports:null};
   vm.runInNewContext(fs.readFileSync("server/server.js","utf8"),{
@@ -284,6 +293,9 @@ async function verify() {
     UPDATE habits SET weekdays=ARRAY[${today}],completed_at=CURRENT_DATE-7,streak=6 WHERE user_id=2;
     DELETE FROM daily_activity WHERE user_id='2';
     DELETE FROM quest_bonuses WHERE user_id=2`);
+  // Moving completed_at back alone must not pay for a recorded clear twice.
+  await api("/api/habits/2/complete",400,{});
+  await db.exec("DELETE FROM habit_completions WHERE game_day=CURRENT_DATE AND habit_id IN (SELECT id FROM habits WHERE user_id=2)");
   const preview=(await dash()).boss;
   const scheduled=(await db.query("SELECT count(*)::int AS n FROM habits WHERE user_id=2")).rows[0].n;
   assert.equal(preview.hp,Math.ceil((10*scheduled+25)*0.8));
@@ -407,6 +419,68 @@ async function verify() {
   await verifyBossCycle((url,status,body)=>api(url,status,body,"cycle"));
   await verifySocial(api);
   await verifyActivity(api);
+  await verifyQuestRaces(api,base);
+}
+
+async function verifyQuestRaces(api,base) {
+  const request = (path,body,status=200) => api("/api/"+path,status,body,"seven");
+  gameTime = "2027-02-20 10:00:00+07"; // Saturday
+  const weekend = {name:"Weekend race",weekdays:[6,7],category:"Fitness"};
+  const saves = await Promise.all([request("habits",weekend),request("habits",weekend)]);
+  assert.equal(saves[0].habit.id,saves[1].habit.id);
+  assert.equal(saves.filter(s=>s.alreadyExists).length,1);
+  const id = saves[0].habit.id;
+  const path = "habits/"+id;
+  const before = await request("dashboard");
+  assert.equal(before.user.questProgress.weekday,6);
+  const gameDay = before.user.questProgress.today;
+  const clears = await Promise.all([1,2].map(()=>fetch(base+"/api/"+path+"/complete",{
+    method:"POST",headers:{Authorization:"Bearer seven","Content-Type":"application/json"},
+    body:JSON.stringify({gameDay}),
+  })));
+  assert.deepEqual(clears.map(r=>r.status).sort(),[200,400]);
+  const paid = await clears.find(r=>r.ok).json();
+  const after = await request("dashboard");
+  assert.equal(after.user.totalQuestsCompleted,before.user.totalQuestsCompleted+1);
+  assert.equal(after.user.gems,before.user.gems+paid.rewardInfo.earnedGems);
+  assert.equal(after.user.level*100+after.user.exp,before.user.level*100+before.user.exp+paid.rewardInfo.earnedExp);
+  assert.equal(after.user.boss.damage,paid.user.boss.damage);
+  assert.equal(after.habits.find(h=>h.id===id).streak,1);
+
+  const order = after.habits.map(h=>h.id).reverse();
+  await request("habits/reorder",{habitIds:order.slice(1)},409);
+  await request("habits/reorder",{habitIds:[order[1],...order.slice(1)]},409);
+  assert.deepEqual((await request("dashboard")).habits,after.habits);
+  const previousIds = after.habits.map(h=>h.id);
+  await request("habits/reorder",{habitIds:order,previousIds});
+  await request("habits/reorder",{habitIds:previousIds,previousIds},409);
+  assert.deepEqual((await request("dashboard")).habits.map(h=>h.id),order);
+  await request(path+"/archive",{archived:true});
+  await request("habits/reorder",{habitIds:order},409);
+  const other = await request("habits",weekend);
+  await request(path+"/archive",{archived:false},409);
+  const schedule = "habits/"+other.habit.id+"/schedule";
+  const previous = {weekdays:[6,7],category:"Fitness"};
+  await request(schedule,{weekdays:[1],previous});
+  await request(schedule,{weekdays:[2],previous},409);
+  await request(path+"/archive",{archived:false});
+  await request(path+"/schedule",{weekdays:[1]},409);
+  await request(path+"/complete",{gameDay},400);
+
+  gameTime = "2027-02-21 00:01:00+07";
+  await request(path+"/complete",{gameDay},409);
+  const sunday = await request("dashboard");
+  assert.equal(sunday.user.questProgress.weekday,7);
+  assert.equal(sunday.habits.find(h=>h.id===id).is_completed,false);
+  const next = await request(path+"/complete",{gameDay:sunday.user.questProgress.today});
+  assert.equal(next.habits.find(h=>h.id===id).streak,2);
+  gameTime = "2027-02-22 08:00:00+07";
+  await request(path+"/complete",{},400);
+  const monday = await request("dashboard");
+  assert.equal(monday.habits.find(h=>h.id===id).streak,2);
+  assert.equal(monday.user.boss.damage,0);
+  assert.deepEqual((await request("activity")).habits.find(h=>h.id===id).clears,["2027-02-20","2027-02-21"]);
+  console.log("PASS overlapping creates and clears, rewards, reorder conflicts, restore, weekend and Monday reset");
 }
 
 async function verifyActivity(api) {

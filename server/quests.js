@@ -70,7 +70,7 @@ async function progress(db, userId, award = false) {
     mission.paid = true;
     if (result.rows.length) bonuses.push(mission);
   }
-  return { weekday, zone, perfect, weekly, bonuses };
+  return { today, weekday, zone, perfect, weekly, bonuses };
 }
 
 module.exports = { validDays, allDays, missedQuests, progress };

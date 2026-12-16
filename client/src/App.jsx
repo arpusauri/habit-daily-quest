@@ -1,5 +1,5 @@
-import { useState, useEffect, useEffectEvent, useRef, useCallback, useReducer } from "react";
-import { questBoard } from "./questBoard";
+import { useState, useEffect, useEffectEvent, useRef, useCallback, useReducer, useMemo } from "react";
+import { questBoard, createQuestQueue } from "./questBoard";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -300,6 +300,9 @@ function App() {
 
   const announceDashboardUnlocks = useEffectEvent(announceAchievements);
   const accountId = session?.user?.id;
+  const questQueue = useMemo(() => createQuestQueue(accountId), [accountId]);
+  const [pendingClears, setPendingClears] = useState([]);
+  const [reordering, setReordering] = useState(false);
   const syncSocialGems = useCallback((id, gems) => {
     setUserData(prev => prev.id === id && prev.gems !== gems ? { ...prev, gems } : prev);
   }, []);
@@ -349,7 +352,7 @@ function App() {
 
     const refresh = async () => {
       try {
-        const { user, habits, nextQuestResetAt } = await readDashboard(request.signal);
+        const { user, habits, nextQuestResetAt } = await questQueue.run(() => readDashboard(request.signal));
         if (request.signal.aborted) return;
         announceDashboardUnlocks(user.newAchievements);
         setUserData(user);
@@ -375,92 +378,85 @@ function App() {
     return () => {
       request.abort();
       clearTimeout(timer);
+      questQueue.cancel();
     };
-  }, [accountId]);
+  }, [accountId, questQueue]);
 
-  const completeHabit = (habitId) => {
-    const oldLevel = userData.level || 1;
-
-    setHabits((prev) =>
-      prev.map((h) =>
-        h.id === habitId
-          ? { ...h, is_completed: true }
-          : h,
-      ),
-    );
-
-    authFetch(`${API_URL}/api/habits/${habitId}/complete`, { method: "POST" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) {
-          showWarning("Error", data.error, 3000);
-          authFetch(`${API_URL}/api/dashboard`)
-            .then((r) => r.json())
-            .then((d) => {
-              setUserData(d.user);
-              setHabits(d.habits);
-            });
-          return;
-        }
-        applyPlayerUpdate(data.user, "quest");
-        setHabits(data.habits);
-        setActivityTrigger((prev) => prev + 1);
-        const boss = !general.focusMode && data.user.boss;
-        const victory = boss?.strike && boss.damage === boss.hp;
-        playSound(victory ? "victory" : boss?.strike?.critical ? "critical" : "complete");
-
-        const { earnedGems, earnedExp } = data.rewardInfo;
-        showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
-        for (const bonus of data.user.questProgress?.bonuses ?? []) {
-          if (general.focusMode && bonus.id !== "perfect") continue;
-          showSuccess(bonus.name, `+${bonus.gems} bonus gems`, 4500);
-        }
-
-        if (data.user.level > oldLevel) {
-          if (!victory) setTimeout(() => playSound("level_up"), 100);
-          showSuccess(
-            "Level Up!",
-            `You reached level ${data.user.level}!`,
-            3000,
-          );
-        }
-      })
-      .catch(() => {
-        showWarning("Error", "Failed to complete quest", 2000);
-        authFetch(`${API_URL}/api/dashboard`)
-          .then((r) => r.json())
-          .then((d) => {
-            setUserData(d.user);
-            setHabits(d.habits);
-          });
+  const questRequest = (path, method, body) => questQueue.run(async signal => {
+    try {
+      const response = await authFetch(API_URL + "/api/" + path, {
+        method, signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       });
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || "Quest update failed.");
+      return data;
+    } catch (error) {
+      // A lost response may still have committed. Reconcile before the next action.
+      signal.throwIfAborted();
+      try {
+        const latest = await loadDashboard(signal);
+        signal.throwIfAborted();
+        setHabits(latest.habits);
+        setUserData(latest.user);
+        setActivityTrigger(n => n + 1);
+      } catch {
+        signal.throwIfAborted();
+        showWarning("Board out of sync", "Refresh to verify your quests.", 5000);
+      }
+      throw error;
+    }
+  });
+
+  const completeHabit = async habitId => {
+    if (pendingClears.includes(habitId)) return;
+    setPendingClears(ids => [...ids, habitId]);
+    try {
+      const data = await questRequest(`habits/${habitId}/complete`, "POST", {
+        gameDay: userData.questProgress?.today,
+      });
+      applyPlayerUpdate(data.user, "quest");
+      setHabits(data.habits);
+      setActivityTrigger((prev) => prev + 1);
+      const boss = !general.focusMode && data.user.boss;
+      const victory = boss?.strike && boss.damage === boss.hp;
+      playSound(victory ? "victory" : boss?.strike?.critical ? "critical" : "complete");
+
+      const { earnedGems, earnedExp } = data.rewardInfo;
+      showSuccess("Quest Complete!", `+${earnedGems} Gems, +${earnedExp} XP`, 3000);
+      for (const bonus of data.user.questProgress?.bonuses ?? []) {
+        if (general.focusMode && bonus.id !== "perfect") continue;
+        showSuccess(bonus.name, `+${bonus.gems} bonus gems`, 4500);
+      }
+
+      if (data.user.exp < earnedExp) {
+        if (!victory) setTimeout(() => playSound("level_up"), 100);
+        showSuccess(
+          "Level Up!",
+          `You reached level ${data.user.level}!`,
+          3000,
+        );
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") showWarning("Quest", error.message, 3500);
+    } finally {
+      setPendingClears(ids => ids.filter(id => id !== habitId));
+    }
   };
 
-  const handleReorderHabits = (reorderedHabits) => {
-    const previousHabits = habits; // snapshot buat revert kalau gagal
-    setHabits(reorderedHabits); // optimistic update
-
-    const habitIds = reorderedHabits.map(h => h.id);
-
-    authFetch(`${API_URL}/api/habits/reorder`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ habitIds }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.error) {
-          showWarning("Error", data.error, 3000);
-          setHabits(previousHabits);
-          return;
-        }
-        setHabits(data.habits);
-      })
-      .catch((err) => {
-        console.error("Error reordering habits:", err);
-        showWarning("Error", "Gagal menyimpan urutan quest", 2000);
-        setHabits(previousHabits);
-      });
+  const handleReorderHabits = async reorderedHabits => {
+    if (reordering) return;
+    setReordering(true);
+    try {
+      const habitIds = reorderedHabits.map(h => h.id);
+      const previousIds = habits.map(h => h.id);
+      const data = await questRequest("habits/reorder", "POST", { habitIds, previousIds });
+      syncQuestBoard(data);
+    } catch (error) {
+      if (error.name !== "AbortError") showWarning("Reorder", error.message, 3500);
+    } finally {
+      setReordering(false);
+    }
   };
 
   const skipRoll = () => {
@@ -563,28 +559,28 @@ function App() {
     }
   };
 
-  const updatePreview = boss => setUserData(current =>
-    boss && current.id === userData.id && !current.boss?.damage ? { ...current, boss } : current);
+  const syncQuestBoard = data => {
+    if (data.habits) setHabits(data.habits);
+    else if (data.habit) setHabits(previous => previous.map(h => h.id === data.habit.id ? data.habit : h));
+    setUserData(current => current.id !== userData.id ? current : {
+      ...current,
+      questProgress: data.questProgress ?? current.questProgress,
+      boss: data.boss ?? current.boss,
+    });
+    setActivityTrigger(n => n + 1);
+  };
 
   const claimBoss = async () => {
     const week = userData.boss.week;
-    const response = await authFetch(`${API_URL}/api/boss/${week}/claim`, { method: "POST" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
+    const data = await questRequest(`boss/${week}/claim`, "POST");
     setUserData(current => current.id === data.id && current.boss?.week === week
       ? { ...current, ...data, boss: { ...current.boss, claimed: true } } : current);
   };
 
-  const saveSchedule = async (id, weekdays, category) => {
+  const saveSchedule = async (id, weekdays, category, previous) => {
     try {
-      const response = await authFetch(`${API_URL}/api/habits/${id}/schedule`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ weekdays, category }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      setHabits(previous => previous.map(h => h.id === id ? data.habit : h));
-      updatePreview(data.boss);
+      const data = await questRequest(`habits/${id}/schedule`, "PATCH", { weekdays, category, previous });
+      syncQuestBoard(data);
       return true;
     } catch (error) {
       showWarning("Schedule", error.message || "Could not save schedule.");
@@ -598,18 +594,9 @@ function App() {
 
     setCreatingHabit(true);
     try {
-      const response = await authFetch(`${API_URL}/api/habits`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, weekdays, category }),
-      });
-      const data = await response.json();
-      if (!response.ok || !data.habit?.id) {
-        throw new Error(data.error || "Could not confirm the save.");
-      }
-      setHabits(previous => previous.some(h => h.id === data.habit.id)
-        ? previous : [...previous, data.habit]);
-      updatePreview(data.boss);
+      const data = await questRequest("habits", "POST", { name, weekdays, category });
+      if (!data.habit?.id) throw new Error("Could not confirm the save.");
+      syncQuestBoard(data);
       setNewHabitName("");
       if (data.alreadyExists) showWarning("Already on your board", name, 3000);
       return true;
@@ -622,35 +609,25 @@ function App() {
   };
 
   const archiveHabit = async (id, archived) => {
-    const response = await authFetch(`${API_URL}/api/habits/${id}/archive`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ archived }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    setHabits(data.habits);
-    setUserData(prev => prev.id === userData.id ?
-      { ...prev, questProgress: data.questProgress, boss: data.boss } : prev);
-    setActivityTrigger(n => n + 1);
+    const data = await questRequest(`habits/${id}/archive`, "POST", { archived });
+    syncQuestBoard(data);
     showSuccess("Quest", archived ? "Archived. Restore it in Activity → Statistics." : "Quest restored.");
   };
 
   const deleteHabit = async (habitId) => {
-    const response = await authFetch(`${API_URL}/api/habits/${habitId}`, { method: "DELETE" });
-    const data = await response.json();
-    if (!response.ok || data.error || !Array.isArray(data.habits) ||
+    const data = await questRequest(`habits/${habitId}`, "DELETE");
+    if (!Array.isArray(data.habits) ||
         (data.deletedId != null && data.deletedId !== habitId) ||
         data.habits.some(h => h.id === habitId)) {
       throw new Error(data.error || "Could not delete this quest.");
     }
     setHabits({ type: "delete", id: habitId });
-    setActivityTrigger(n => n + 1);
+    syncQuestBoard(data);
     const removed = habits.find(h => h.id === habitId);
     if (removed && data.habits.some(h => h.name === removed.name && h.category === removed.category &&
         h.weekdays.length === removed.weekdays.length && h.weekdays.every(day => removed.weekdays.includes(day)))) {
       showWarning("One copy deleted", "Another matching quest is still in All quests.", 5000);
     }
-    updatePreview(data.boss);
   };
 
   const changeEquipment = async (itemId, remove) => {
@@ -1080,6 +1057,8 @@ function App() {
                 setNewHabitName={setNewHabitName}
                 addHabit={addHabit}
                 creatingHabit={creatingHabit}
+                pendingClears={pendingClears}
+                reordering={reordering}
                 completeHabit={completeHabit}
                 deleteHabit={deleteHabit}
                 archiveHabit={archiveHabit}

@@ -127,7 +127,7 @@ function Statistics({ rows, archiveHabit }) {
     setBusy(true);
     setError("");
     try { await archiveHabit(habit.id,!habit.archived); }
-    catch { setError("Could not update this quest. Please try again."); }
+    catch (error) { setError(error.message || "Could not update this quest. Please try again."); }
     finally { setBusy(false); }
   }
   return <section className={panel}>

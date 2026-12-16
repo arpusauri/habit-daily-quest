@@ -124,6 +124,8 @@ const QuestSection = ({
   setNewHabitName,
   addHabit,
   creatingHabit,
+  pendingClears,
+  reordering,
   completeHabit,
   deleteHabit,
   archiveHabit,
@@ -170,9 +172,10 @@ const QuestSection = ({
     const draggedIndex = habits.findIndex((h) => h.id === draggedHabit.id);
     const targetIndex = habits.findIndex((h) => h.id === targetHabit.id);
 
+    if (draggedIndex < 0 || targetIndex < 0 || reordering) return;
     const newHabits = [...habits];
     newHabits.splice(draggedIndex, 1);
-    newHabits.splice(targetIndex, 0, draggedHabit);
+    newHabits.splice(targetIndex, 0, habits[draggedIndex]);
 
     if (onReorderHabits) {
       onReorderHabits(newHabits);
@@ -347,7 +350,7 @@ const QuestSection = ({
                   return (
                     <div
                       key={habit.id}
-                      draggable={editing?.id !== habit.id}
+                      draggable={!reordering && editing?.id !== habit.id}
                       onDragStart={(e) => handleDragStart(e, habit)}
                       onDragOver={(e) => handleDragOver(e, index)}
                       onDragLeave={handleDragLeave}
@@ -383,7 +386,10 @@ const QuestSection = ({
                         <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 cursor-pointer"
                           disabled={saving}
                           aria-label={`Edit schedule for ${habit.name}`}
-                          onClick={() => setEditing({ id: habit.id, days: habit.weekdays ?? everyDay, category: habit.category ?? "General" })}>
+                          onClick={() => setEditing({
+                            id: habit.id, days: habit.weekdays, category: habit.category,
+                            previous: { weekdays: habit.weekdays, category: habit.category },
+                          })}>
                           {describe(habit.weekdays ?? everyDay)}
                         </button>
                       </div>
@@ -394,10 +400,11 @@ const QuestSection = ({
                         ) : !habit.is_completed ? (
                           <button
                             type="button"
+                            disabled={pendingClears.includes(habit.id)}
                             onClick={() => completeHabit(habit.id)}
                             className="px-2 sm:px-4 py-2 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
                           >
-                            Complete
+                            {pendingClears.includes(habit.id) ? "Saving..." : "Complete"}
                           </button>
                         ) : (
                           <span
@@ -419,7 +426,7 @@ const QuestSection = ({
                         </button>
                       </div>
                       {editing?.id === habit.id && (
-                        <div className="w-full mt-4 border-t border-line pt-3">
+                        <fieldset disabled={saving} className="min-w-0 w-full mt-4 border-t border-line pt-3">
                           <Weekdays days={editing.days} onChange={next => setEditing({ ...editing, days: next })} />
                           <CategoryPicker value={editing.category} onChange={next => setEditing({ ...editing, category: next })} />
                           <div className="flex justify-end gap-4 mt-3 text-xs font-bold">
@@ -427,11 +434,11 @@ const QuestSection = ({
                             <button disabled={saving} className="bg-action text-white rounded-sm px-3 py-2"
                               onClick={async () => {
                                 setSaving(true);
-                                if (await saveSchedule(habit.id, editing.days, editing.category)) setEditing(null);
+                                if (await saveSchedule(habit.id, editing.days, editing.category, editing.previous)) setEditing(null);
                                 setSaving(false);
                               }}>Save schedule</button>
                           </div>
-                        </div>
+                        </fieldset>
                       )}
                     </div>
                   );
