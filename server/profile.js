@@ -53,7 +53,9 @@ async function saveProfile(pool, req, res) {
 
   // Only persist selections backed by this account's inventory and achievements.
   const result = await pool.query(
-    `UPDATE public.users u SET profile = $2::jsonb, equipped_badge = $3, badge_two = $4, badge_three = $5
+    `UPDATE public.users u SET profile = $2::jsonb ||
+       CASE WHEN profile ? 'companion' THEN jsonb_build_object('companion', profile->'companion') ELSE '{}'::jsonb END,
+       equipped_badge = $3, badge_two = $4, badge_three = $5
      WHERE u.id = $1 AND COALESCE(u.level, 1) >= $6
        AND $7::text[] <@ ARRAY(SELECT item_id::text FROM public.inventory WHERE user_id = u.id)
        AND $8::text[] <@ ARRAY(SELECT achievement_id FROM public.player_achievements WHERE user_id = u.id)

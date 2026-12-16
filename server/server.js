@@ -619,6 +619,22 @@ async function recordAchievements(client, userId) {
   return result.rows;
 }
 
+app.post("/api/companion", authenticateUser, async (req, res) => {
+  const { species, name = "" } = req.body ?? {};
+  if ((species !== null && !["sprig", "ember", "ripple"].includes(species)) ||
+      typeof name !== "string" || Array.from(name.trim()).length > 20 ||
+      /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(name)) {
+    return res.status(400).json({ error: "Choose a companion and use up to 20 characters for its name." });
+  }
+  const companion = species === null ? null : { species, name: name.trim() };
+  const result = await pool.query(
+    `UPDATE users SET profile = CASE WHEN $2::jsonb IS NULL THEN profile - 'companion'
+       ELSE jsonb_set(profile, '{companion}', $2::jsonb) END
+     WHERE id = $1 RETURNING profile->'companion' AS companion`,
+    [req.userId, companion && JSON.stringify(companion)]);
+  res.json(result.rows[0]);
+});
+
 app.post("/api/profile", authenticateUser, async (req, res) => {
   try {
     await saveProfile(pool, req, res);

@@ -245,6 +245,19 @@ function App() {
     return () => request.abort();
   }, [profileView, userData, loadDashboard]);
 
+  const saveCompanion = async (selection) => {
+    const response = await authFetch(API_URL + "/api/companion", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selection),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || !Object.hasOwn(data, "companion")) {
+      if (response.status === 404) throw new Error("Companion saving is unavailable. Check that the API is up to date.");
+      throw new Error(data?.error || "Could not save companion. Please try again.");
+    }
+    setUserData(previous => previous.id === userData.id
+      ? { ...previous, profile: { ...previous.profile, companion: data.companion } } : previous);
+  };
+
   const saveProfile = async (changes) => {
     const response = await authFetch(API_URL + "/api/profile", {
       method: "POST",
@@ -890,6 +903,7 @@ function App() {
           <main className="w-full flex-1 flex flex-col">
             {activeTab === "quests" && (
               <QuestSection
+                saveCompanion={saveCompanion}
                 partyProps={{ apiUrl: API_URL, authFetch, currentUserId: userData.id,
                   onSocialGems: syncSocialGems, refreshTrigger: activityTrigger }}
                 player={userData}

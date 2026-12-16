@@ -3,6 +3,7 @@ import QuestDialog from "./QuestDialog";
 import QuestEditor, { QuestOptions } from "./QuestEditor";
 import WeeklyBoss from "./WeeklyBoss";
 import PartyPanel from "./PartyPanel";
+import Companion from "./Companion";
 import { categories } from "./categories";
 import StreakIcon from "../assets/icons/check.svg?react";
 
@@ -113,6 +114,7 @@ const QuestSection = ({
   partyProps,
   player,
   claimBoss,
+  saveCompanion,
   habits,
   progress,
   showWeekly,
@@ -219,6 +221,7 @@ const QuestSection = ({
     <div className={`w-full mx-auto px-2 sm:px-5 pt-2 sm:pt-5 pb-4 lg:pb-12 ${sidebar ? "max-w-6xl" : "max-w-5xl"}`}>
       <div className={`grid gap-3 sm:gap-5 items-start ${sidebar ? "lg:grid-cols-[minmax(0,2.1fr)_minmax(18rem,1fr)]" : ""}`}>
         <section className="min-w-0" aria-label="Quest board">
+          {!focusMode && saveCompanion && <Companion key={player.id} player={player} onSave={saveCompanion} />}
           {/* Top Bar: Search + Filter */}
           <div className="flex flex-wrap items-center gap-1 sm:gap-3 mb-2 sm:mb-4">
             <button type="button" aria-label={searchOpen ? "Close search" : "Search quests"}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import ProfileEditor from "./ProfileEditor";
+import Companion from "./Companion";
 import { Landscape, Portrait } from "./ProfileArt";
 import { getAchievements } from "./achievements";
 
@@ -203,6 +204,7 @@ function PlayerCard({ player, onClose, initialTab, onAchievement, onSave, draft,
           </button>
         )}
       </div>
+      {player.profile?.companion && <div className="px-4 sm:px-6"><Companion player={player} /></div>}
       {profile.bio && <p className="-mt-1 px-4 pb-4 sm:px-6 text-sm [overflow-wrap:anywhere]" dir="auto">{profile.bio}</p>}
       {equipped.length > 0 && (
         <ul aria-label="Pinned achievements" className="flex flex-wrap gap-2 px-4 pb-4 sm:px-6">

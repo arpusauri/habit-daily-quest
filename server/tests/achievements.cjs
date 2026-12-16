@@ -237,6 +237,25 @@ async function verify() {
   assert.deepEqual(view.profile, profile);
   assert.equal(view.badge_three, pins[2]);
   assert.ok(!view.profileOptions && !view.inventory);
+  const pet = (body,status=200) => api("/api/companion",status,body);
+  await api("/api/companion",401,{species:"sprig"},"invalid");
+  await pet({species:"unknown"},400);
+  await pet({species:"ember",name:"x".repeat(21)},400);
+  await pet({species:"ember",name:"Bad\nname"},400);
+  await save({companion:{species:"ember"}},[],400);
+  for (const species of ["sprig","ember","ripple"]) {
+    const {companion} = await pet({species,name:"  Olive ",userId:3,level:99});
+    assert.deepEqual(companion,{species,name:"Olive"});
+    assert.deepEqual((await dash()).profile,{...profile,companion});
+    await save(profile,pins);
+    const card = (await api("/api/players/2/showcase")).player;
+    assert.deepEqual(card.profile.companion,companion);
+    assert.equal(card.badge_three,pins[2]);
+    assert.equal(card.totalQuestsCompleted,(await dash()).totalQuestsCompleted);
+  }
+  await pet({species:null});
+  assert.deepEqual((await dash()).profile,profile);
+  console.log("PASS companion selection, validation, public view, profile edits and removal");
   await post("cosmeticsCount_1", "equip", 409);
   await post("level_10", "unequip");
   assert.equal((await dash()).badge_two, pins[2]);
