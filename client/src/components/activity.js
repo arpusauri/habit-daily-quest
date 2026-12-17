@@ -39,7 +39,29 @@ export function indexActivity(data) {
     streak = count ? streak + 1 : 0;
     longest = Math.max(streak, longest);
   }
-  return { today: data.today, zone: data.zone, totals, habits, earliest, year, longest, active, peak };
+  return { today: data.today, zone: data.zone, totals, habits, earliest, year, longest, active, peak,
+    victories: data.victories, challenge: data.challenge };
+}
+
+// Only these aggregate values and public seasonal artwork reach the exported card.
+export function monthlyRecap(index, day) {
+  const { start, end } = period(day, "month");
+  const through = end < index.today ? end : index.today;
+  let clears = 0, active = 0, best = 0, run = 0;
+  for (let date = start; date <= through; date = advance(date, 1)) {
+    const count = index.totals.get(date) ?? 0;
+    clears += count;
+    if (count > 0) active++;
+    run = count > 0 ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  const month = start.slice(0, 7);
+  const { goal, rewards } = index.challenge;
+  const { id, species } = rewards[asDate(start).getUTCMonth()];
+  return {
+    month, through, partial: through < end, clears, active, best,
+    wins: index.victories[month] ?? 0, goal, skin: id, species,
+  };
 }
 
 export function reportFor(index, range) {

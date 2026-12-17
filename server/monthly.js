@@ -50,4 +50,4 @@ async function ownsSkin(db, userId, species, skin) {
   return result.rows.length > 0;
 }
 
-module.exports = { monthlyProgress, claimMonthly, ownsSkin };
+module.exports = { monthlyProgress, claimMonthly, ownsSkin, goal, rewards };

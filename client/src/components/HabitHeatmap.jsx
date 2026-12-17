@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityCalendar } from "react-activity-calendar";
-import { indexActivity, label, period, rate, reportFor, weekday } from "./activity";
+import { indexActivity, label, monthlyRecap, period, rate, reportFor, weekday } from "./activity";
 import { categories } from "./categories";
 import ProgressCard from "./ProgressCard";
+import MonthlyRecap from "./MonthlyRecap";
 
 const defaultColors = ["#f0fdf4", "#bbf7d0", "#4ade80", "#22c55e", "#166534"];
 
@@ -217,10 +218,11 @@ export default function HabitHeatmap({ apiUrl, authFetch, archiveHabit, refreshT
   },[apiUrl,authFetch,refreshTrigger,retry]);
 
   const day = selected ?? index?.today;
-  const mode = tab === "Calendar" ? "month" : unit;
+  const recap = tab === "Recap";
+  const mode = tab === "Calendar" || recap ? "month" : unit;
   const range = useMemo(() => day && period(day,mode),[day,mode]);
-  const report = useMemo(() => index && reportFor(index,range),[index,range]);
-  const previous = useMemo(() => index && reportFor(index,period(day,mode,-1)),[index,day,mode]);
+  const report = useMemo(() => index && !recap && reportFor(index,range),[index,range,recap]);
+  const previous = useMemo(() => index && !recap && reportFor(index,period(day,mode,-1)),[index,day,mode,recap]);
   if (error) return <div role="alert" className="p-5 text-center">Could not load activity. <button className="text-brand underline" onClick={()=>setRetry(n=>n+1)}>Retry</button></div>;
   if (!index) return <p className="p-5 text-center text-muted">Loading activity…</p>;
   const title = mode === "month" ? label(day,{month:"long",year:"numeric"}) :
@@ -231,14 +233,14 @@ export default function HabitHeatmap({ apiUrl, authFetch, archiveHabit, refreshT
     <div className="mx-auto w-full max-w-5xl p-3 sm:p-5 space-y-4 text-copy">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-black">Activity</h2>
-        <ProgressCard report={report} title={title} start={range.start} />
+        {!recap && <ProgressCard report={report} title={title} start={range.start} />}
       </div>
       <div className="flex flex-wrap gap-2 justify-between">
-        <div className="flex bg-sunken rounded p-1">
-          {["Overview","Calendar","Statistics"].map(name =>
-            <button key={name} className={choice} aria-pressed={tab === name} onClick={()=>setTab(name)}>{name}</button>)}
+        <div className="flex w-full sm:w-auto bg-sunken rounded p-1">
+          {["Overview","Calendar","Statistics","Recap"].map(name =>
+            <button key={name} className={choice + " flex-1 max-sm:px-1"} aria-pressed={tab === name} onClick={()=>setTab(name)}>{name}</button>)}
         </div>
-        {tab !== "Calendar" && <div className="flex bg-sunken rounded p-1">
+        {!recap && tab !== "Calendar" && <div className="flex bg-sunken rounded p-1">
           {["week","month"].map(value => <button className={choice} key={value} aria-pressed={unit === value}
             onClick={()=>setUnit(value)}>{value === "week" ? "Weekly" : "Monthly"}</button>)}
         </div>}
@@ -251,6 +253,10 @@ export default function HabitHeatmap({ apiUrl, authFetch, archiveHabit, refreshT
         <button className={nav} aria-label={"Next " + mode} disabled={range.end >= index.today}
           onClick={()=>setSelected(period(day,mode,1).start)}>›</button>
       </div>
+      {recap ? (index.challenge && index.victories ?
+        <MonthlyRecap recap={monthlyRecap(index, day)} /> :
+        <p role="alert" className="text-sm text-muted">Monthly recaps require the updated Activity API.</p>
+      ) : <>
       <Summary report={report} previous={previous} unit={mode} />
       <details className="text-xs text-muted">
         <summary className="cursor-pointer">{index.earliest ? "Tracking since " + label(index.earliest,fullDate) : "No schedule history yet"} · {index.zone}</summary>
@@ -262,6 +268,7 @@ export default function HabitHeatmap({ apiUrl, authFetch, archiveHabit, refreshT
       </>}
       {tab === "Calendar" && <Calendar index={index} days={report.days} selected={day} onSelect={selectDay} colors={colors} />}
       {tab === "Statistics" && <Statistics rows={report.rows} archiveHabit={archiveHabit} />}
+      </>}
     </div>
   );
 }

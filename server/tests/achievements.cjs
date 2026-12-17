@@ -461,6 +461,27 @@ async function verify() {
   await verifyQuestEditor(api);
   await verifySmartReminders(api);
   await verifyMonthly(api,base);
+  await verifyRecap(api);
+}
+
+async function verifyRecap(api) {
+  gameTime = "2028-03-02 12:00:00+07";
+  await db.exec(`
+    INSERT INTO weekly_boss(user_id,monday,hp,damage,claimed) VALUES
+      (14,'2028-02-07',10,10,false), (14,'2028-02-14',20,10,false),
+      (14,'2028-02-28',10,10,true), (2,'2028-02-28',10,10,true);
+    INSERT INTO social_completions(player_id,game_day,happened_at,perfect,boss_name)
+      VALUES (14,'2028-03-01',now(),false,'Test boss'), (2,'2028-02-29',now(),false,'Other boss')`);
+  const data = await api("/api/activity",200,undefined,"new-player");
+  assert.equal(data.victories["2028-02"],1);
+  assert.equal(data.victories["2028-03"],1);
+  const {indexActivity, monthlyRecap} = await import("../../client/src/components/activity.js");
+  const index = indexActivity(data);
+  const feb = monthlyRecap(index,"2028-02-10");
+  assert.deepEqual([feb.clears,feb.active,feb.best,feb.wins,feb.goal],[15,15,15,1,15]);
+  assert.equal(feb.skin,"rose");
+  assert.equal(monthlyRecap(index,"2028-01-01").active,0);
+  console.log("PASS monthly recap, victory date across months, legacy wins and player isolation");
 }
 
 async function verifyMonthly(api,base) {

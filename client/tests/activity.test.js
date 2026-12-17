@@ -1,6 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { indexActivity, reportFor, period, rate } from "../src/components/activity.js";
+import { indexActivity, monthlyRecap, reportFor, period, rate } from "../src/components/activity.js";
+
+test("recap uses only elapsed days, resets streaks and exports an allowlist of totals and art", () => {
+  const data = indexActivity({
+    today: "2027-01-05", victories: { "2027-01": 1 },
+    challenge: { goal: 15, rewards: Array(12).fill({ species: "sprig", id: "frostleaf" }) },
+    habits: [{ name: "Private", description: "Sensitive", reminder_time: "08:00", schedules: [], clears: [] }],
+    totals: ["2026-12-31","2027-01-01","2027-01-02","2027-01-04","2027-01-05","2027-01-06"]
+      .map(date => ({ date, count: 3 })),
+  });
+  assert.deepEqual(monthlyRecap(data, data.today), {
+    month:"2027-01", through:"2027-01-05", partial:true, active:4, best:2, clears:12,
+    wins:1, goal:15, species:"sprig", skin:"frostleaf",
+  });
+  const empty = monthlyRecap(data, "2026-11-10");
+  assert.deepEqual([empty.clears,empty.active,empty.best,empty.wins],[0,0,0,0]);
+  assert.equal(empty.through,"2026-11-30");
+  assert.equal(empty.partial,false);
+});
 
 test("flexible goals appear only on clear days and leave the daily rate unchanged", () => {
   const index = indexActivity({today:"2027-03-07", totals:[{date:"2027-03-03",count:1}],

@@ -135,6 +135,13 @@ const QuestSection = ({
   onReorderHabits,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const [adventureOpen, setAdventureOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
+  const nameInput = useRef(null);
+  useEffect(() => {
+    if (addOpen) nameInput.current?.focus();
+  }, [addOpen]);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const pendingDelete = habits.find(habit => habit.id === deleteId);
@@ -218,24 +225,52 @@ const QuestSection = ({
   const missions = showWeekly && progress?.weekly;
   const hasExtras = !focusMode && (player.boss || missions || partyProps || progress?.monthly);
   const sidebar = hasExtras && !collapsed;
+  const companion = !focusMode && saveCompanion;
+  const mobileAdventure = adventureOpen && Boolean(hasExtras || companion);
+  const rewardReady = (player.boss?.hp && player.boss.damage >= player.boss.hp && !player.boss.claimed) ||
+    (progress?.monthly && !progress.monthly.claimed && progress.monthly.activeDays.length >= progress.monthly.goal);
 
   return (
     <div className={`w-full mx-auto px-2 sm:px-5 pt-2 sm:pt-5 pb-4 lg:pb-12 ${sidebar ? "max-w-6xl" : "max-w-5xl"}`}>
       <div className={`grid gap-3 sm:gap-5 items-start ${sidebar ? "lg:grid-cols-[minmax(0,2.1fr)_minmax(18rem,1fr)]" : ""}`}>
         <section className="min-w-0" aria-label="Quest board">
-          {!focusMode && saveCompanion && <Companion key={player.id} player={player} onSave={saveCompanion} />}
+          <div className="lg:hidden flex items-center gap-1 mb-2 text-copy">
+            <div role="group" aria-label="Board view" className="flex items-center gap-1 mr-auto text-sm max-[360px]:text-xs font-bold">
+              <button type="button" aria-pressed={!mobileAdventure} onClick={() => setAdventureOpen(false)}
+                className="min-h-11 px-2 border-b-2 border-transparent text-muted aria-pressed:border-brand aria-pressed:text-brand">
+                Quests <span className="text-xs tabular-nums" aria-live="polite">{filteredHabits.length}</span>
+              </button>
+              {(hasExtras || companion) && <button type="button" aria-pressed={mobileAdventure}
+                onClick={() => setAdventureOpen(true)}
+                className="min-h-11 px-2 border-b-2 border-transparent text-muted aria-pressed:border-brand aria-pressed:text-brand">
+                Adventure
+                {!!rewardReady && <span className="inline-block align-middle ml-1 size-2 rounded-full bg-highlight">
+                  <span className="sr-only">Reward ready</span>
+                </span>}
+              </button>}
+            </div>
+            {!mobileAdventure && <>
+              <button type="button" aria-label={searchOpen ? "Close search" : "Search quests"}
+                aria-expanded={searchOpen} aria-controls="quest-search"
+                className="grid place-items-center size-11 text-muted"
+                onClick={() => { if (searchOpen) setSearchQuery(""); setSearchOpen(!searchOpen); }}>
+                <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  {searchOpen ? <path d="M5 5l14 14M19 5 5 19" /> :
+                    <><circle cx="10" cy="10" r="6" /><path d="M15 15l6 6" /></>}
+                </svg>
+              </button>
+              <button type="button" aria-controls="new-quest" aria-expanded={addOpen} disabled={creatingHabit}
+                className="min-h-10 px-3 rounded-md text-xs font-bold bg-action text-white whitespace-nowrap"
+                onClick={() => setAddOpen(!addOpen)}>{addOpen ? "Close" : "+ Add"}</button>
+            </>}
+          </div>
+          {companion && <div className={mobileAdventure ? "" : "max-lg:hidden"}>
+            <Companion key={player.id} player={player} onSave={saveCompanion} />
+          </div>}
+          <div className={mobileAdventure ? "max-lg:hidden" : ""}>
           {/* Top Bar: Search + Filter */}
-          <div className="flex flex-wrap items-center gap-1 sm:gap-3 mb-2 sm:mb-4">
-            <button type="button" aria-label={searchOpen ? "Close search" : "Search quests"}
-              aria-expanded={searchOpen} aria-controls="quest-search"
-              className="order-2 sm:hidden grid place-items-center size-10 rounded border border-line bg-panel text-brand"
-              onClick={() => { if (searchOpen) setSearchQuery(""); setSearchOpen(!searchOpen); }}>
-              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                {searchOpen ? <path d="M5 5l14 14M19 5 5 19" /> :
-                  <><circle cx="10" cy="10" r="6" /><path d="M15 15l6 6" /></>}
-              </svg>
-            </button>
-            <div id="quest-search" className={`relative order-3 w-full sm:order-first sm:flex-1 ${searchOpen || searchQuery ? "" : "hidden sm:block"}`}>
+          <div className="lg:flex items-center gap-3 lg:mb-4">
+            <div id="quest-search" className={`relative max-lg:mb-2 lg:flex-1 ${searchOpen || searchQuery ? "" : "max-lg:hidden"}`}>
               <input
                 ref={searchInput}
                 aria-label="Search quests"
@@ -257,7 +292,7 @@ const QuestSection = ({
             </div>
 
             <div
-              className="flex flex-1 sm:flex-none border rounded-sm p-1 bg-sunken border-line"
+              className="hidden lg:flex border rounded-sm p-1 bg-sunken border-line"
             >
               {["today", "active", "completed", "all"].map((f) => (
                 <button
@@ -276,26 +311,33 @@ const QuestSection = ({
           </div>
 
           {/* Board Column */}
-          <div className="border rounded-sm bg-board border-line">
+          <div className="lg:border lg:rounded-sm lg:bg-board border-line">
             {/* Column Header */}
             <div
-              className="flex flex-wrap items-center gap-1.5 px-2 py-2 sm:gap-2 sm:px-4 sm:py-3 border-b bg-sunken border-line"
+              className="flex flex-wrap items-center gap-2 px-1 lg:px-4 lg:py-3 lg:border-b lg:bg-sunken border-line"
             >
+              <select aria-label="Filter quests" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+                className="lg:hidden min-h-10 text-sm font-bold text-copy bg-panel rounded-md px-1">
+                <option value="today">Today</option>
+                <option value="active">Active</option>
+                <option value="completed">Completed</option>
+                <option value="all">All quests</option>
+              </select>
               <h2
-                className="text-sm font-black uppercase tracking-wide text-copy"
+                className="max-lg:sr-only text-sm font-black uppercase tracking-wide text-copy"
               >
                 {statusFilter === "all" ? "All" : progress ? labels[progress.weekday - 1] : "Daily"} Quests
               </h2>
               <span
                 aria-live="polite"
-                className="text-white text-[10px] font-bold min-w-5 px-1 h-5 rounded-full flex items-center justify-center bg-action"
+                className="hidden text-white text-[10px] font-bold min-w-5 px-1 h-5 rounded-full lg:flex items-center justify-center bg-action"
               >
                 {filteredHabits.length}
                 <span className="sr-only"> quests shown</span>
               </span>
               <span className="ml-auto text-[11px] sm:text-xs font-bold text-brand">
-                {progress?.perfect.paid ? "✓ Perfect Day · 10 gems earned" :
-                  due.length ? `Perfect Day · ${completedToday}/${due.length} · +10 gems` : "No fixed quests today"}
+                {progress?.perfect.paid ? <>✓ Perfect Day · 10 gems<span className="max-lg:sr-only"> earned</span></> :
+                  due.length ? <>Perfect Day · {completedToday}/{due.length}<span className="max-lg:sr-only"> · +10 gems</span></> : "No fixed quests today"}
               </span>
               {hasExtras && (
                 <button type="button" aria-expanded={sidebar}
@@ -308,11 +350,12 @@ const QuestSection = ({
 
             {due.length > 0 && (
               <progress aria-label="Today's completed quests" value={completedToday} max={due.length}
-                className="block h-1.5 w-full accent-[var(--action)]" />
+                className="block h-1 lg:h-1.5 w-full accent-[var(--action)]" />
             )}
 
             {/* Add Quest Row */}
             <form
+              id="new-quest" className={addOpen ? "max-lg:mt-2" : "max-lg:hidden"}
               onSubmit={async event => {
                 event.preventDefault();
                 const schedule = repeat === "Specific days" ? days : everyDay;
@@ -320,6 +363,8 @@ const QuestSection = ({
                 if (!await addHabit(schedule, category, flexible ? target : null, description, draft.reminderTime ?? null)) return;
                 setStatusFilter(current => current === "all" || !isDue({ weekdays: schedule }) ? "all" : "today");
                 setSearchQuery("");
+                setSearchOpen(false);
+                setAddOpen(false);
                 setDraft({});
                 options.open = false;
               }}
@@ -328,6 +373,7 @@ const QuestSection = ({
                 className="min-w-0 grid grid-cols-[minmax(0,1fr)_auto] gap-1.5 sm:gap-2 items-center p-2 sm:p-3 border-b bg-panel border-line"
               >
                 <input
+                  ref={nameInput}
                   type="text"
                   aria-label="Quest name"
                   value={newHabitName}
@@ -352,7 +398,7 @@ const QuestSection = ({
             </form>
 
             {/* Habits List */}
-            <div className="p-1.5 sm:p-4 space-y-1.5 sm:space-y-3">
+            <div className="pt-2 lg:p-4 space-y-1.5 lg:space-y-3">
               {filteredHabits.length === 0 ? (
                 <div
                   className="p-6 text-center border border-dashed rounded-sm text-sm border-edge text-muted"
@@ -366,6 +412,7 @@ const QuestSection = ({
               ) : (
                 filteredHabits.map((habit, index) => {
                   const goal = habit.weekly;
+                  const expanded = expandedId === habit.id;
                   const finished = goal ? goal.met : habit.is_completed;
                   // Menentukan state background dan border item
                   let itemClasses;
@@ -382,7 +429,7 @@ const QuestSection = ({
                   return (
                     <Fragment key={habit.id}>
                     {habit === weekly[0] && (
-                      <header className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-line">
+                      <header className="flex flex-wrap items-center justify-between gap-2 pt-3 lg:pt-4 lg:border-t border-line text-copy">
                         <h3 className="text-sm font-black uppercase tracking-wide">
                           Weekly goals <span className="text-brand">{weekly.filter(h => h.weekly.met).length}/{weekly.length}</span>
                         </h3>
@@ -396,11 +443,12 @@ const QuestSection = ({
                       onDragLeave={handleDragLeave}
                       onDrop={(e) => handleDrop(e, habit)}
                       onDragEnd={handleDragEnd}
-                      className={`p-2 sm:p-5 border-l-4 border rounded-sm flex flex-wrap justify-between items-center transition-all cursor-move ${itemClasses}`}
+                      className={`p-2 lg:p-5 border-l-4 border rounded-md lg:rounded-sm flex flex-wrap justify-between items-center transition-all lg:cursor-move ${itemClasses}`}
                     >
-                      <div className="text-left flex-1 min-w-0">
+                      <div className="max-lg:contents text-left flex-1 min-w-0">
+                        <div className="relative flex-1 min-w-0 max-lg:min-h-11 max-lg:pr-6 max-lg:flex max-lg:flex-col max-lg:justify-center">
                         <h3
-                          className={`text-sm sm:text-base font-semibold truncate ${
+                          className={`text-sm lg:text-base font-semibold ${expanded ? "max-lg:wrap-anywhere lg:truncate" : "truncate"} ${
                             finished
                               ? `text-muted line-through`
                               : "text-copy"
@@ -409,7 +457,7 @@ const QuestSection = ({
                           {habit.name}
                         </h3>
                         <p
-                          className="text-xs font-bold mt-0.5 sm:mt-2 flex flex-wrap items-center gap-1 text-muted"
+                          className="text-xs font-semibold mt-0.5 lg:mt-2 flex flex-wrap items-center gap-1 text-muted"
                         >
                           <span className="relative group inline-flex">
                             <StreakIcon className="w-3.5 h-3.5 cursor-help" />
@@ -422,8 +470,18 @@ const QuestSection = ({
                             <span className={`ml-1 size-2 rounded-full shrink-0 ${categories[habit.category]}`} />
                             {habit.category}
                           </>}
+                          {goal && <span className="lg:hidden text-brand">· {goal.days.length}/{goal.target} days</span>}
                         </p>
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs sm:mt-1 text-muted">
+                        <button type="button" className="lg:hidden absolute inset-0 flex justify-end items-center text-muted"
+                          aria-label={`Quest details: ${habit.name}`} aria-expanded={expanded}
+                          aria-controls={`quest-details-${habit.id}`}
+                          onClick={() => setExpandedId(expanded ? null : habit.id)}>
+                          <svg className={expanded ? "rotate-180" : ""} aria-hidden="true" width="18" height="18"
+                            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                        </div>
+                        <div id={`quest-details-${habit.id}`} className={`flex flex-wrap items-center gap-x-2 text-xs mt-1 text-muted
+                          max-lg:order-3 max-lg:w-full max-lg:border-t max-lg:border-line ${expanded ? "" : "max-lg:hidden"}`}>
                           <span>{goal ? weeklyLabel(goal.target) : describe(habit.weekdays ?? everyDay)}</span>
                           {habit.reminder_time && (
                             <span className="inline-flex items-center gap-1 tabular-nums" title={`Reminder · ${progress.zone}`}>
@@ -434,8 +492,12 @@ const QuestSection = ({
                             </span>
                           )}
                           <button type="button" aria-haspopup="dialog" aria-label={`Edit quest: ${habit.name}`}
-                            className="font-bold text-brand hover:underline cursor-pointer py-1"
+                            className="font-bold text-brand hover:underline cursor-pointer py-1 max-lg:ml-auto max-lg:min-h-11"
                             onClick={() => setEditing(habit)}>Edit quest</button>
+                          <button type="button" aria-haspopup="dialog" aria-label={`Delete quest: ${habit.name}`}
+                            className="lg:hidden min-h-11 px-2 font-bold text-danger"
+                            onClick={() => setDeleteId(habit.id)}>Delete</button>
+                          {habit.description && <p className="lg:hidden w-full py-2 text-copy whitespace-pre-wrap wrap-anywhere">{habit.description}</p>}
                         </div>
                       </div>
 
@@ -449,7 +511,7 @@ const QuestSection = ({
                             type="button"
                             disabled={pendingClears.includes(habit.id)}
                             onClick={() => completeHabit(habit.id)}
-                            className="px-2 sm:px-4 py-2 min-h-10 sm:min-h-0 text-xs font-black text-white transition-all rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
+                            className="px-3 lg:px-4 py-2 min-h-11 lg:min-h-0 text-xs font-bold text-white transition-all rounded-md lg:rounded-sm cursor-pointer active:scale-95 bg-action hover:bg-action-hover"
                           >
                             {pendingClears.includes(habit.id) ? "Saving..." : "Complete"}
                           </button>
@@ -466,15 +528,17 @@ const QuestSection = ({
                           aria-label={`Delete quest: ${habit.name}`}
                           aria-haspopup="dialog"
                           onClick={() => setDeleteId(habit.id)}
-                          className="p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
+                          className="hidden lg:block p-2 transition-colors rounded-sm cursor-pointer text-muted hover:text-danger hover:bg-danger/10"
                           title="Delete Quest"
                         >
                           ✕
                         </button>
                       </div>
-                      {goal && <WeeklyProgress goal={goal} weekday={progress.weekday} />}
+                      {goal && <div className={`w-full max-lg:order-4 ${expanded ? "" : "max-lg:hidden"}`}>
+                        <WeeklyProgress goal={goal} weekday={progress.weekday} />
+                      </div>}
                       {habit.description && (
-                        <details className="w-full min-w-0 mt-2 text-sm">
+                        <details className="hidden lg:block w-full min-w-0 mt-2 text-sm">
                           <summary className="text-xs font-semibold cursor-pointer text-brand">Details</summary>
                           <p className="mt-2 p-3 bg-sunken rounded-md whitespace-pre-wrap wrap-anywhere">{habit.description}</p>
                         </details>
@@ -486,6 +550,7 @@ const QuestSection = ({
               )}
             </div>
           </div>
+          </div>
         </section>
         {editing && (
           <QuestEditor habit={editing} saveQuest={saveQuest} progress={progress}
@@ -496,7 +561,7 @@ const QuestSection = ({
         )}
         {hasExtras && (
           <aside id="adventure" aria-label="Adventure"
-            className={`grid gap-3 lg:grid-cols-1 lg:gap-4 ${collapsed ? "lg:hidden" : ""} ${missions && player.boss ? "grid-cols-2" : ""}`}>
+            className={`grid gap-3 lg:grid-cols-1 lg:gap-4 ${mobileAdventure ? "" : "max-lg:hidden"} ${collapsed ? "lg:hidden" : ""} ${missions && player.boss ? "grid-cols-2" : ""}`}>
             {player.boss && <WeeklyBoss key={player.boss.week} player={player} onClaim={claimBoss} />}
             {missions && <>
               <div className="hidden lg:block"><Missions progress={progress} /></div>
