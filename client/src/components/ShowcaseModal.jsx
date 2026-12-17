@@ -239,7 +239,7 @@ function PlayerCard({ player, onClose, initialTab, onAchievement, onSave, draft,
           <div role="tabpanel" id={`${id}-panel-0`} aria-labelledby={`${id}-tab-0`} hidden={tab !== 0} tabIndex={0}>
             <dl className="grid grid-cols-2 gap-3 p-4 sm:gap-4 sm:p-6">
               {stats.map(([stat, label]) => (
-                <div key={stat} className="rounded border border-line bg-panel px-2 py-4 sm:p-6">
+                <div key={stat} className="game-card rounded border border-line bg-panel px-2 py-4 sm:p-6">
                   <dt className="flex items-center gap-1.5 text-xs font-semibold sm:text-sm">
                     <Icon name={stat} />{label}
                   </dt>

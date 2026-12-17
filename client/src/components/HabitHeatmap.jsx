@@ -15,7 +15,7 @@ const heatmaps = {
   ssr_notepad: ["#f7eed6", "#ffcdba", "#fa937f", "#db514d", "#9c2833"],
 };
 
-const panel = "bg-panel rounded-md border border-line min-w-0 p-3 sm:p-5";
+const panel = "game-card bg-panel rounded-md border border-line min-w-0 p-3 sm:p-5";
 const choice = "text-xs font-bold text-muted hover:text-copy aria-pressed:bg-action aria-pressed:text-white px-3 py-2 rounded-sm cursor-pointer";
 const nav = "size-9 rounded-sm border border-line bg-panel hover:bg-tint disabled:opacity-40 disabled:cursor-default cursor-pointer";
 const shortDate = { month: "short", day: "numeric" };
@@ -49,7 +49,7 @@ function Summary({ report, previous, unit }) {
       {[[report.total,"Cleared", (delta > 0 ? "+" : "") + delta + " vs last " + unit],
         [rate(report.done,report.due),"Tracked rate",report.due ? report.done + " of " + report.due : "No data"],
         [active,"Active days",elapsed + " days elapsed"]].map(([value,title,detail]) =>
-        <div key={title} className="bg-panel border border-line rounded-md p-2 sm:p-4">
+        <div key={title} className="game-card bg-panel border border-line rounded-md p-2 sm:p-4">
           <p className="font-black text-2xl sm:text-3xl text-brand tabular-nums">{value}</p>
           <p className="text-xs font-bold">{title}</p>
           <p className="text-[11px] text-muted mt-1">{detail}</p>

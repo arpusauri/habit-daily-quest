@@ -162,7 +162,7 @@ const ItemIndex = ({ userData, onClose }) => {
               return (
                 <li
                   key={item.id}
-                  className={`flex flex-col gap-2 rounded-xl border border-t-4 border-line p-4 ${
+                  className={`game-card flex flex-col gap-2 rounded-xl border border-t-4 border-line p-4 ${
                     isOwned ? `bg-panel shadow-sm ${rarity.accent}` : "border-t-edge bg-board"
                   }`}
                 >

@@ -5,6 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 
+const { bannerStatus } = require("./bannerRotation");
 const { profileOptions, saveProfile } = require("./profile");
 const { claimMonthly, ownsSkin } = require("./monthly");
 const { validTarget, setTarget, attachWeeklyGoals } = require("./weeklyGoals");
@@ -222,60 +223,9 @@ const authenticateUser = async (req, res, next) => {
 // LIMITED BANNER ROUTES
 // ==========================================
 
-async function getActiveLimitedBanner(db, now) {
-  const result = await db.query(
-    `SELECT * FROM limited_banners
-     WHERE is_active = true AND start_date <= $1 AND end_date > $1
-     ORDER BY start_date DESC, id DESC LIMIT 1`,
-    [now],
-  );
-  return result.rows[0];
-}
-
 app.get("/api/banner/limited-status", async (req, res) => {
   try {
-    const now = new Date();
-    const [banner, nextResult] = await Promise.all([
-      getActiveLimitedBanner(pool, now),
-      pool.query(
-        `SELECT id, name, start_date AS "startDate" FROM limited_banners
-         WHERE is_active = true AND start_date > $1
-         ORDER BY start_date ASC, id ASC LIMIT 1`,
-        [now],
-      ),
-    ]);
-    const nextBanner = nextResult.rows[0] ?? null;
-
-    if (!banner) {
-      return res.json({
-        isActive: false,
-        currentBanner: null,
-        nextBanner,
-        message: "Tidak ada limited banner yang aktif saat ini",
-      });
-    }
-
-    const timeRemaining = new Date(banner.end_date) - now;
-    const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
-    const hoursRemaining = Math.ceil(
-      (timeRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60),
-    );
-
-    res.json({
-      isActive: true,
-      currentBanner: {
-        id: banner.id,
-        name: banner.name,
-        rateUpItem: banner.rate_up_item_id,
-        rateUpItemName: getFeaturedItem(banner.rate_up_item_id)?.name,
-        startDate: banner.start_date,
-        endDate: banner.end_date,
-        daysRemaining,
-        hoursRemaining,
-        timeRemaining,
-      },
-      nextBanner,
-    });
+    res.set("Cache-Control", "no-store").json(await bannerStatus(pool, COSMETIC_POOL));
   } catch (err) {
     console.error("Banner status error:", err.message);
     res.status(500).json({ error: "Server error" });
@@ -319,7 +269,7 @@ app.post("/api/admin/banner/create", authenticateUser, async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO limited_banners (name, rate_up_item_id, start_date, end_date, is_active)
-       VALUES ($1, $2, $3, $4, true) RETURNING *`,
+       VALUES ($1, $2, $3::timestamptz, $4::timestamptz, true) RETURNING *`,
       [bannerName, rateUpItemId, startDateObj, endDateObj],
     );
 
@@ -372,6 +322,7 @@ const COSMETIC_POOL = [
     name: "👾 Animated Cyberpunk Matrix BG",
     rarity: "SSR",
     limited: true,
+    bannerName: "Fractured Reality",
   },
   { id: "ssr_starforge", name: "✨ Starforge Celestial Theme", rarity: "SSR" },
   { id: "ssr_notepad", name: "📝 Notepad Theme", rarity: "SSR" },
@@ -1556,17 +1507,12 @@ app.post(
       );
       let featuredItem = null;
       if (bannerType === "limited") {
-        const banner = await getActiveLimitedBanner(client, new Date());
-        if (!banner) {
+        const { currentBanner } = await bannerStatus(client, COSMETIC_POOL);
+        if (!currentBanner || req.body.bannerKey !== currentBanner.key) {
           await client.query("ROLLBACK");
-          return res.status(400).json({ error: "Tidak ada limited banner yang aktif." });
+          return res.status(409).json({ error: "The limited banner changed. Check the featured reward and try again." });
         }
-
-        featuredItem = getFeaturedItem(banner.rate_up_item_id);
-        if (!featuredItem) {
-          await client.query("ROLLBACK");
-          return res.status(503).json({ error: "Hadiah limited banner belum tersedia." });
-        }
+        featuredItem = getFeaturedItem(currentBanner.rateUpItem);
       }
 
       if (userCheck.rows[0].gems < 50) {

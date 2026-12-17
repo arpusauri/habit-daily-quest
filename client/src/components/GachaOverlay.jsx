@@ -94,7 +94,7 @@ function GachaOverlay({ phase, animationMs, tickTimes, previewItems, result, onC
                   return (
                     <div
                       key={`${preview.name}-${index}`}
-                      className={`gacha-reel-card rounded-lg border border-t-4 border-line p-2 shadow-sm ${style.card}`}
+                      className={`game-card gacha-reel-card rounded-lg border border-t-4 border-line p-2 shadow-sm ${style.card}`}
                       data-reel-landing={isLandingCard ? "" : undefined}
                     >
                       {item ? (
@@ -144,7 +144,7 @@ function GachaOverlay({ phase, animationMs, tickTimes, previewItems, result, onC
 
         {finished && result && (
           <div className="gacha-result" aria-live="polite">
-            <div className={`rounded-xl border border-t-4 border-line p-4 sm:p-5 ${rarity.card}`}>
+            <div className={`game-card rounded-xl border border-t-4 border-line p-4 sm:p-5 ${rarity.card}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`rounded px-2 py-1 text-xs font-black ${rarity.badge}`}>
                   {result.rarity}

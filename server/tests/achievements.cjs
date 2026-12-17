@@ -86,6 +86,7 @@ const errors=[];
 let gameTime;
 function query(sql,params) {
   if (gameTime) {
+    sql=sql.replaceAll("statement_timestamp()",`TIMESTAMPTZ '${gameTime}'`);
     sql=sql.replaceAll("CURRENT_DATE",`DATE '${gameTime.slice(0,10)}'`)
       .replaceAll("CURRENT_TIMESTAMP",`TIMESTAMPTZ '${gameTime}'`);
   }
@@ -462,6 +463,53 @@ async function verify() {
   await verifySmartReminders(api);
   await verifyMonthly(api,base);
   await verifyRecap(api);
+  await verifyBanners(api);
+}
+
+async function verifyBanners(api) {
+  const { resolveBanners } = require("../bannerRotation");
+  const catalog = ["first","second","third"].map(id => ({id,name:id,rarity:"SSR",limited:true}));
+  const epoch = Date.parse("2026-12-14T00:00:00+07:00");
+  const rotation = days => resolveBanners(epoch + days * 86400000,catalog,[]);
+  assert.equal(rotation(0).currentBanner.rateUpItem,"first");
+  assert.equal(rotation(13).nextBanner.rateUpItem,"second");
+  assert.equal(rotation(14).currentBanner.rateUpItem,"second");
+  assert.equal(rotation(28).currentBanner.rateUpItem,"third");
+  assert.equal(rotation(42).currentBanner.rateUpItem,"first");
+  const status = () => api("/api/banner/limited-status");
+  const pull = (key,code) => api("/api/gacha/pull",code,{bannerType:"limited",bannerKey:key},"five");
+  await db.exec("UPDATE users SET gems=100, limited_pity=19, limited_guaranteed=true WHERE id=5");
+  gameTime="2028-01-17 00:00:00+07";
+  const start = await status();
+  assert.equal(start.currentBanner.rateUpItem,"ssr_matrix");
+  assert.equal(start.currentBanner.daysRemaining,14);
+  assert.equal(start.nextBanner.startDate,"2028-02-06T17:00:00.000Z");
+  await db.exec(`INSERT INTO limited_banners(name,rate_up_item_id,start_date,end_date,is_active) VALUES
+    ('Special','ssr_starforge','2028-01-19','2028-01-23',true),
+    ('Short','ssr_notepad','2028-01-20','2028-01-21',true),
+    ('Off','ssr_notepad','2028-01-17','2028-01-21',false)`);
+  const shortened=await status();
+  assert.equal(shortened.currentBanner.endDate,"2028-01-18T17:00:00.000Z");
+  assert.equal(shortened.nextBanner.name,"Special");
+  gameTime="2028-01-19 00:00:00+07";
+  await pull(shortened.currentBanner.key,409);
+  await pull(undefined,409);
+  gameTime="2028-01-20 00:00:00+07";
+  const special=await status();
+  assert.equal(special.currentBanner.name,"Short");
+  assert.equal(special.nextBanner.name,"Special");
+  gameTime="2028-01-31 00:00:00+07";
+  assert.equal((await status()).isActive,false);
+  await pull(start.currentBanner.key,409);
+  assert.deepEqual((await db.query("SELECT gems,limited_pity,limited_guaranteed FROM users WHERE id=5")).rows[0],
+    {gems:100,limited_pity:19,limited_guaranteed:true});
+  gameTime="2028-02-07 00:00:00+07";
+  const next=await status();
+  const result=await pull(next.currentBanner.key,200);
+  assert.equal(result.pulledItem.id,next.currentBanner.rateUpItem);
+  assert.equal(result.bannerResult,"limited_guaranteed");
+  assert.equal(result.user.gems,50);
+  console.log("PASS limited rotation, overrides, gaps, stale pulls and guarantee carryover");
 }
 
 async function verifyRecap(api) {

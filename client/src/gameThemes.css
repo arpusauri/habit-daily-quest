@@ -18,6 +18,8 @@
 }
 
 [data-game-theme] {
+  --paper: initial;
+  --surface-art: var(--art);
   color-scheme: light;
   --page: white;
   --panel: white;
@@ -79,7 +81,10 @@
     radial-gradient(ellipse at 5% 50%, #6944be33, transparent 59%);
 }
 [data-game-theme="ssr_notepad"] {
-  --page: #fffae8; --panel: #fffef6; --board: #fff8dc; --sunken: #f8efce;
+  --page: #fff7df; --panel: #fffae9; --board: #fbf1d5; --sunken: #f5ebce;
+  --surface-art: none;
+  --paper: linear-gradient(to right, transparent 5px, #d044494d 5px 6px, transparent 6px),
+    repeating-linear-gradient(transparent 0 23px, #4476b521 23px 24px);
   --line: #d0dcec; --edge: #a8bada; --copy: #1c3658; --muted: #4e6382;
   --brand: #ae3036; --action: #b33b3b; --action-hover: #932e32;
   --highlight: #e75c55; --nav: #263e60; --tint: #ffebe1;
@@ -104,7 +109,8 @@
   isolation: isolate;
   color: var(--copy);
   border: 1px solid color-mix(in srgb, var(--highlight) 40%, var(--line));
-  background: linear-gradient(125deg, var(--tint), var(--panel) 75%);
+  background-color: var(--panel);
+  background-image: var(--paper, linear-gradient(125deg, var(--tint), var(--panel) 75%));
 }
 .quest-surface::before {
   content: "";
@@ -113,11 +119,18 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background-image: var(--art);
+  background-image: var(--surface-art);
   opacity: .6;
 }
 [data-game-theme="ssr_matrix"] .quest-surface::before { background-size: 16px 16px; }
-[data-game-theme="ssr_notepad"] .quest-surface::before { opacity: .25; }
+.game-card { background-image: var(--paper, none); }
+.banner-card {
+  background-color: var(--panel);
+  background-image: var(--paper, linear-gradient(135deg, var(--tint), var(--panel) 60%));
+}
+.banner-card--limited {
+  background-image: var(--paper, linear-gradient(135deg, #fbbf241a, var(--panel) 60%));
+}
 button.quest-surface:is(:hover,:focus-visible) { border-color: var(--brand); }
 html:has(.quest-dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .game-nav .player-name[data-font] { background-color: #10182766; border-radius: 3px; padding: 3px 6px; }

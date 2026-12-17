@@ -251,7 +251,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
                   return (
                     <div
                       key={itemId}
-                      className={`bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
+                      className={`game-card bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
                     >
                       <div className="absolute top-2 left-2 flex gap-1">
                         <span
@@ -268,7 +268,7 @@ const Inventory = ({ userData, changeEquipment, equipping, setShowItemIndex }) =
                         {activeTab === "THEMES" && (
                           <div data-game-theme={itemId} className="theme-sample mb-2 flex h-12 w-full max-w-36 flex-col gap-1 rounded border border-line p-1.5" aria-hidden="true">
                             <div className="h-2 rounded-sm bg-nav" />
-                            <div className="flex flex-1 items-center justify-between rounded-sm border-l-2 border-highlight bg-panel px-2">
+                            <div className="game-card flex flex-1 items-center justify-between rounded-sm border-l-2 border-highlight bg-panel px-2">
                               <span className="h-1 w-1/2 rounded bg-muted" /><span className="h-2 w-1/4 rounded-sm bg-action" />
                             </div>
                           </div>

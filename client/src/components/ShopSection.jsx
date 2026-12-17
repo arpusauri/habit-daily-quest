@@ -332,7 +332,7 @@ const ShopSection = ({
                     return (
                       <div
                         key={item.id}
-                        className={`bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
+                        className={`game-card bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${style.accent}`}
                       >
                         <div className="absolute top-2 left-2 flex gap-1">
                           <span
@@ -383,7 +383,7 @@ const ShopSection = ({
                   filteredBoosters.map((booster) => (
                     <div
                       key={booster.id}
-                      className={`bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${booster.borderColor}`}
+                      className={`game-card bg-panel rounded-xl border border-line shadow-sm flex flex-col relative overflow-hidden transition-all hover:shadow-md border-t-4 ${booster.borderColor}`}
                     >
                       <div className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 mt-2">
                         <div className="text-4xl mb-2 drop-shadow-sm">

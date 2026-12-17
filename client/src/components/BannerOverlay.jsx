@@ -30,67 +30,65 @@ const PityBar = ({ pity, color }) => (
   </div>
 );
 
-function BannerOverlay({
-  isOpen,
-  onClose,
-  rollGacha,
-  isRolling,
-  userData,
-  apiUrl,
-}) {
+function BannerOverlay({ isOpen, ...props }) {
+  return isOpen ? <BannerContent {...props} /> : null;
+}
+
+function BannerContent({ onClose, rollGacha, isRolling, userData, apiUrl }) {
   const [activeBanner, setActiveBanner] = useState("standard"); // 'standard' | 'limited'
-  const [bannerStatus, setBannerStatus] = useState({
-    isActive: false,
-    daysRemaining: 0,
-    hoursRemaining: 0,
-  });
-  const [loadingStatus, setLoadingStatus] = useState(true);
-
+  const [status, setStatus] = useState(null);
+  const [reload, setReload] = useState(0);
+  const refresh = () => setReload(value => value + 1);
   useEffect(() => {
-    if (!isOpen) return;
-
-    const fetchBannerStatus = async () => {
+    const controller = new AbortController();
+    let timer;
+    async function load() {
+      let delay = 60000;
       try {
-        const res = await fetch(`${apiUrl}/api/banner/limited-status`);
+        const res = await fetch(apiUrl + "/api/banner/limited-status", {
+          signal: controller.signal, cache: "no-store",
+        });
+        if (!res.ok) throw new Error();
         const data = await res.json();
-
-        if (data.isActive) {
-          setBannerStatus({ ...data.currentBanner, isActive: true });
-        } else {
-          setBannerStatus({ isActive: false, nextBanner: data.nextBanner });
-          setActiveBanner("standard");
-        }
-      } catch (err) {
-        console.error("Error fetching banner status:", err);
-      } finally {
-        setLoadingStatus(false);
+        if (controller.signal.aborted) return;
+        if (data.isActive && !data.currentBanner?.key) throw new Error();
+        const boundary = data.currentBanner?.endDate ?? data.nextBanner?.startDate;
+        const remaining = Date.parse(boundary) - Date.parse(data.serverTime);
+        if (remaining > 0) delay = Math.min(delay, remaining + 50);
+        setStatus(data);
+      } catch {
+        if (!controller.signal.aborted) setStatus({ failed: true });
       }
+      if (!controller.signal.aborted) timer = setTimeout(load, delay);
+    }
+    load();
+    const resume = () => { if (!document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      document.removeEventListener("visibilitychange", resume);
     };
+  }, [apiUrl, reload]);
 
-    fetchBannerStatus();
-    const interval = setInterval(fetchBannerStatus, 60000);
-    return () => clearInterval(interval);
-  }, [isOpen, apiUrl]);
-
-  if (!isOpen) return null;
-
+  const banner = status?.currentBanner;
+  const upcoming = status?.nextBanner;
+  const minutes = Math.ceil((banner?.timeRemaining ?? 0) / 60000);
+  const countdown = minutes >= 1440
+    ? Math.floor(minutes / 1440) + "d " + Math.floor(minutes / 60 % 24) + "h"
+    : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
   const standardPity = userData?.standard_pity || 0;
   const limitedPity = userData?.limited_pity || 0;
   const limitedGuaranteed = userData?.limited_guaranteed || false;
-  const featuredItemName = bannerStatus.rateUpItemName || bannerStatus.rateUpItem;
-
-  const handlePull = () => {
-    if (activeBanner === "limited" && !bannerStatus.isActive) {
-      alert("Limited Banner sudah berakhir!");
-      setActiveBanner("standard");
-      return;
-    }
-
-    rollGacha({
+  const handlePull = async () => {
+    const limited = activeBanner === "limited";
+    if (limited && !banner) return;
+    await rollGacha({
       endpoint: "/api/gacha/pull",
-      featuredItemName: activeBanner === "limited" ? featuredItemName : undefined,
-      body: { bannerType: activeBanner },
+      featuredItemName: limited ? banner.rateUpItemName : undefined,
+      body: limited ? { bannerType: "limited", bannerKey: banner.key } : { bannerType: "standard" },
     });
+    if (limited) refresh();
   };
 
   return (
@@ -141,36 +139,27 @@ function BannerOverlay({
 
             <button
               type="button"
-              onClick={() =>
-                bannerStatus.isActive && setActiveBanner("limited")
-              }
-              disabled={!bannerStatus.isActive}
+              onClick={() => setActiveBanner("limited")}
               className={`relative flex-1 sm:flex-none flex flex-row sm:flex-col items-center justify-center gap-1 py-2.5 sm:py-4 px-2 text-xs font-black rounded-md transition-all ${
                 activeBanner === "limited"
                   ? "bg-amber-400 text-black shadow-md"
-                  : bannerStatus.isActive
-                    ? "text-muted hover:text-copy hover:bg-panel"
-                    : "text-muted cursor-not-allowed opacity-60"
+                  : "text-muted hover:text-copy hover:bg-panel"
               }`}
             >
               LIMITED
-              {bannerStatus.isActive && limitedGuaranteed && (
+              {banner && limitedGuaranteed && (
                 <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[7px] px-1.5 py-0.5 rounded-full font-black">
                   GUARANTEED
                 </span>
               )}
-              {!bannerStatus.isActive && (
-                <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[7px] px-1.5 py-0.5 rounded-full font-black">
-                  {bannerStatus.nextBanner ? "UPCOMING" : "ENDED"}
-                </span>
-              )}
+              {!banner && upcoming && <span className="text-[9px] tracking-wide">UPCOMING</span>}
             </button>
           </div>
 
           {/* Preview Banner */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-center">
+          <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
             {activeBanner === "standard" ? (
-              <div className="bg-gradient-to-br from-tint via-panel to-panel p-5 sm:p-8 rounded-md border border-highlight/30 text-center shadow-sm">
+              <div className="banner-card p-5 sm:p-8 rounded-md border border-highlight/30 text-center shadow-sm">
                 <span className="inline-block px-3 py-1 bg-action/10 border border-highlight/30 text-brand text-[10px] font-black rounded-full mb-3">
                   PERMANENT POOL
                 </span>
@@ -180,15 +169,10 @@ function BannerOverlay({
                 <p className="text-xs text-muted mb-5 max-w-sm mx-auto">
                   Echoes That Remain!
                 </p>
-                {bannerStatus.nextBanner && (
-                  <p className="mb-4 text-xs font-bold text-price">
-                    Upcoming limited banner: {bannerStatus.nextBanner.name}
-                    {" "}?{" "}
-                    <time dateTime={bannerStatus.nextBanner.startDate}>
-                      {new Date(bannerStatus.nextBanner.startDate).toLocaleString()}
-                    </time>
-                  </p>
-                )}
+                {banner && <button type="button" onClick={() => setActiveBanner("limited")}
+                  className="mb-4 text-xs font-bold text-price hover:underline cursor-pointer wrap-anywhere">
+                  Limited now &middot; {banner.name} &rsaquo;
+                </button>}
 
                 <PityBar pity={standardPity} color="bg-action" />
 
@@ -202,39 +186,29 @@ function BannerOverlay({
                 </button>
               </div>
             ) : (
-              <div className="bg-gradient-to-br from-amber-400/10 via-panel to-panel p-5 sm:p-8 rounded-md border border-amber-300 text-center shadow-sm relative">
-                {/* MINI COUNTDOWN / ENDED BADGE */}
-                {!loadingStatus && bannerStatus.isActive && (
-                  <span className="absolute top-2 right-2 sm:top-3 sm:right-3 px-2 py-1 bg-amber-100 border border-amber-300 text-amber-700 text-[9px] font-black rounded-full whitespace-nowrap">
-                    {bannerStatus.daysRemaining}d {bannerStatus.hoursRemaining}h
-                  </span>
-                )}
-                {!loadingStatus && !bannerStatus.isActive && (
-                  <span className="absolute top-2 right-2 sm:top-3 sm:right-3 px-2 py-1 bg-red-50 border border-red-300 text-red-700 text-[9px] font-black rounded-full whitespace-nowrap">
-                    BANNER ENDED
-                  </span>
-                )}
-
-                <span className="inline-block px-3 py-1 bg-amber-400/10 border border-amber-400/40 text-price text-[10px] font-black rounded-full mb-3">
-                  {featuredItemName ? "RATE UP " + featuredItemName : "RATE UP"}
-                </span>
-                <h3 className="text-2xl sm:text-3xl font-black text-price mb-2">
-                  LIMITED BANNER
-                </h3>
-                <p className="text-xs text-muted mb-5 max-w-sm mx-auto">
-                  Fractured Reality!
-                </p>
-
-                <PityBar pity={limitedPity} color="bg-amber-400" />
-
-                <button
-                  type="button"
-                  onClick={handlePull}
-                  disabled={isRolling || !bannerStatus.isActive}
-                  className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-amber-400 text-black rounded-xl hover:bg-amber-300 transition-all transform hover:scale-105 shadow-[0_4px_20px_rgba(251,191,36,0.3)] disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <PullLabel />
-                </button>
+              <div className="banner-card banner-card--limited p-4 sm:p-6 rounded-md border border-amber-300 text-center shadow-sm">
+                {banner ? <>
+                  <p className="text-xs text-muted mb-2">Ends in {countdown}</p>
+                  <h3 className="text-xl sm:text-2xl font-black text-price wrap-anywhere">{banner.name}</h3>
+                  <p className="mt-2 mb-3 text-sm font-bold text-copy wrap-anywhere">Rate up &middot; {banner.rateUpItemName}</p>
+                  <p className="mb-3 text-xs text-muted">
+                    {limitedGuaranteed ? "Your next SSR is guaranteed to be featured." : "50% chance of the featured item on an SSR."}
+                    {" "}Pity and guarantee carry over.
+                  </p>
+                  <PityBar pity={limitedPity} color="bg-amber-400" />
+                  <button type="button" onClick={handlePull} disabled={isRolling}
+                    className="w-full sm:w-auto px-2 sm:px-8 py-3 text-sm font-black bg-amber-400 text-black rounded-xl hover:bg-amber-300 disabled:opacity-50">
+                    <PullLabel />
+                  </button>
+                </> : status?.failed ? <p role="alert" className="text-sm">
+                  Could not load limited banners. <button className="text-brand font-bold underline" onClick={refresh}>Retry</button>
+                </p> : <p className="font-bold">{status ? "No limited banner is active" : "Checking schedule..."}</p>}
+                {upcoming && <div className="mt-4 border-t border-line pt-3 text-xs text-muted">
+                  <p className="font-bold text-copy wrap-anywhere">Up next &middot; {upcoming.name}</p>
+                  <p className="wrap-anywhere">{upcoming.rateUpItemName}</p>
+                  <time dateTime={upcoming.startDate}>{new Date(upcoming.startDate).toLocaleString(undefined,
+                    { month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit", timeZoneName:"short" })}</time>
+                </div>}
               </div>
             )}
           </div>

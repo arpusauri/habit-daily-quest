@@ -40,7 +40,7 @@ function WeeklyProgress({ goal, weekday }) {
 
 function Missions({ progress }) {
   return (
-    <section className="border border-line bg-panel rounded-sm p-4">
+    <section className="game-card border border-line bg-panel rounded-sm p-4">
       <div className="flex flex-wrap justify-between items-center gap-1 mb-3 max-lg:pr-8">
         <h2 className="text-sm font-black uppercase tracking-wide">Weekly missions</h2>
         <span className="text-xs text-muted">Auto-awarded · Resets Monday ({progress.zone})</span>
@@ -443,7 +443,7 @@ const QuestSection = ({
                       onDragLeave={handleDragLeave}
                       onDrop={(e) => handleDrop(e, habit)}
                       onDragEnd={handleDragEnd}
-                      className={`p-2 lg:p-5 border-l-4 border rounded-md lg:rounded-sm flex flex-wrap justify-between items-center transition-all lg:cursor-move ${itemClasses}`}
+                      className={`game-card p-2 lg:p-5 border-l-4 border rounded-md lg:rounded-sm flex flex-wrap justify-between items-center transition-all lg:cursor-move ${itemClasses}`}
                     >
                       <div className="max-lg:contents text-left flex-1 min-w-0">
                         <div className="relative flex-1 min-w-0 max-lg:min-h-11 max-lg:pr-6 max-lg:flex max-lg:flex-col max-lg:justify-center">
@@ -565,7 +565,7 @@ const QuestSection = ({
             {player.boss && <WeeklyBoss key={player.boss.week} player={player} onClaim={claimBoss} />}
             {missions && <>
               <div className="hidden lg:block"><Missions progress={progress} /></div>
-              <button className="lg:hidden rounded-sm border border-line bg-panel p-3 text-left cursor-pointer"
+              <button className="game-card lg:hidden rounded-sm border border-line bg-panel p-3 text-left cursor-pointer"
                 aria-haspopup="dialog" onClick={() => setMissionsOpen(true)}>
                 <span className="block text-xs font-black uppercase tracking-wide text-muted">Weekly missions</span>
                 <span className="block mt-1 text-sm font-bold text-brand">

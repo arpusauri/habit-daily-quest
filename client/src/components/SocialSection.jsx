@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import PartyPanel from "./PartyPanel";
 
 const action = "shrink-0 whitespace-nowrap rounded-sm bg-action hover:bg-action-hover text-white px-2.5 py-2 font-bold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-default";
-const panel = "min-w-0 bg-panel border border-line rounded-md overflow-hidden";
+const panel = "game-card min-w-0 bg-panel border border-line rounded-md overflow-hidden";
 const heading = "flex items-center gap-2 justify-between px-3 py-2 border-b border-line bg-board";
 
 function More({ expanded, toggle, count }) {
